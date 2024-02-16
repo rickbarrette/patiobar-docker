@@ -1,0 +1,11 @@
+[Unit]
+Description=factory whistle service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+ExecStart=/home/ubuntu/bin/whistle
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+#!/bin/sh
+
+#echo "Making dir /run/screen"
+#mkdir /run/screen
+#echo "Setting Permissions"
+#chmod 777 /run/screen
+
+echo "Killing any old Patiobar processes"
+cd /root/Patiobar
+# Kill any old Patiobar processes running
+/root/bin/pbstop 1> /dev/null
+
+echo "Starting Pianobar"
+screen -S pianobar -d -m bash -c 'pianobar'
+# The "patiobar" in the end is not needed and is used as an identifier so we can kill it when stopping.
+# Otherwise, we might kill other "node index.js" processes.
+
+echo "Starting Patiobar web server"
+node index.js patiobar > /dev/null 2>&1 &
+
+echo "Go to http://$(hostname):3000/ to launch the Web interface."
+
+while true; do sleep 1000; done

@@ -1,0 +1,8 @@
+version: '3.1'
+
+services:
+
+  patiobar:
+    build: . #See Dockerfile for build version
+    ports:
+      - 3000:3000

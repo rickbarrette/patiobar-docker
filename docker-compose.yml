@@ -6,3 +6,5 @@ services:
     build: . #See Dockerfile for build version
     ports:
       - 3000:3000
+    volumes:
+      - /dev/snd/:/dev/snd/ 

@@ -1,20 +1,21 @@
-FROM node:lts-alpine
+FROM alpine:latest
 
 RUN apk update
 
-RUN apk add nginx pianobar screen nodejs bash openssl npm
+RUN apk add pianobar bash openssl alsa-utils alsaconf
 
 WORKDIR /root
 
 COPY . .
 
-RUN chmod a+x /root/bin/*
+#UN chmod a+x /root/bin/*
 
-RUN chmod a+x /root/Patiobar/install.sh
+#UN chmod a+x /root/Patiobar/install.sh
 
-RUN /bin/bash -v /root/Patiobar/install.sh
+#UN /bin/bash -v /root/Patiobar/install.sh
 
 #CMD ["/bin/sh /root/bin/pbstart"]
-ENTRYPOINT sh /root/bin/pbstart
+#NTRYPOINT sh /root/bin/pbstart
+ENTRYPOINT /root/bin/pbtest
 
-EXPOSE 3000
+#EXPOSE 3000

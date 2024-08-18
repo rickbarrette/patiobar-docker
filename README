@@ -127,3 +127,48 @@ and the output of
 sudo vcdbg log msg
 
 Last updated: March 14, 2024 
+
+
+Notes:
+
+https://stackoverflow.com/questions/78875079/how-to-connect-alsa-audio-to-docker
+
+I was able to fix it using pipewire, as described in this stackoverflow answer: Answer
+
+My changes to the Dockerfile were:
+
+RUN apt update && apt upgrade -y && \
+apt install -y wget gcc swig libmariadb-dev pipewire-alsa pipewire libasound2-dev alsa-utils
+and in the docker compose I changed the following:
+
+backend:
+    image: callsimulator-docker-local.bin.swisscom.com/backend:0.13
+    depends_on:
+      - db
+      - asterisk
+    volumes:
+      - ${PWD}/.env:/app/.env
+      - /run/user/1000/pipewire-0:/tmp/pipewire-0
+    environment:
+      - XDG_RUNTIME_DIR=/tmp
+    privileged: true
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+
+
+https://gist.github.com/the-spyke/2de98b22ff4f978ebf0650c90e82027e?permalink_comment_id=3976215
+
+ALSA
+Install the ALSA plug-in:
+
+$ sudo apt install pipewire-audio-client-libraries
+And copy the config file from PipeWire docs (provided by the plug-in) into the ALSA configuration directory:
+
+$ sudo cp /usr/share/doc/pipewire/examples/alsa.conf.d/99-pipewire-default.conf /etc/alsa/conf.d/
+Check if you have other (like Pulse) configs in the /etc/alsa/conf.d/ installed by something else. You might want to remove them.
+
+

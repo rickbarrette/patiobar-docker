@@ -2,9 +2,26 @@ version: '3.1'
 
 services:
 
+  traefik:
+    image: traefik
+    container_name: traefik
+    restart: unless-stopped
+    ports:
+      - 80:80
+      - 8080:8080
+    command:
+      #- "--log.level=DEBUG"
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entryPoints.web.address=:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
   patiobar:
     build: . #See Dockerfile for build version
     container_name: patiobar
+    restart: unless-stopped
     ports:
       - 3000:3000
     volumes:
@@ -13,3 +30,10 @@ services:
       - ./config:/root/.config/pianobar/config
     devices:
       - /dev/snd:/dev/snd
+    labels:
+      traefik.enable: true
+      traefik.http.routers.patiobar.rule: Host(`{any:.+}`)
+      traefik.http.routers.patiobar.entrypoints: web
+      traefik.http.routers.patiobar.service: patiobar-service
+      traefik.http.services.patiobar-service.loadbalancer.server.port: 3000
+

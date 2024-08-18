@@ -1,4 +1,3 @@
-
 HiFiBerry Amp2
 https://www.hifiberry.com/shop/boards/hifiberry-amp2/
 
@@ -24,9 +23,9 @@ Newer system will probably use the vc4-kms-v3d (without the “f”), the syntax
 dtoverlay=vc4-kms-v3d,noaudio
 
 Configure device tree overlay file
-With the Pi5, some overlays had to be adapted. If you’re using a DAC+ Standard, DAC+ Pro, DAC2 Pro, DAC+ ADC please see the changes here: Changes in HifiBerry drivers
+With the Pi5, some overlays had to be adapted. If you're using a DAC+ Standard, DAC+ Pro, DAC2 Pro, DAC+ ADC please see the changes here: Changes in HifiBerry drivers
 
-You don’t have to edit /etc/modules anymore, but need to load the correct device tree file. To do this, you must edit /boot/config.txt and add the following line
+You don't have to edit /etc/modules anymore, but need to load the correct device tree file. To do this, you must edit /boot/config.txt and add the following line
 
 DAC for Raspberry Pi 1/DAC+ Light/DAC Zero/MiniAmp/Beocreate/DAC+ DSP/DAC+ RTC
 dtoverlay=hifiberry-dac
@@ -77,7 +76,7 @@ Linux 5.4 and higher
 Linux 5.4 has changed some internal structures that make it incompatible with device-tree overlays of previous versions. Therefore, the hardware configuration that
 is stored in the onboard EEPROM of some HiFiBerry cards (e.g. DAC+ Pro) might not load correctly. You can read more about this on our blog.
 
-If you have configured the correct overlay, but the system still doesn’t load the driver, this might be caused by these changes.
+If you have configured the correct overlay, but the system still doesn't load the driver, this might be caused by these changes.
 
 In this case, you need to disable the onboard EEPROM by adding
 
@@ -103,15 +102,15 @@ pi@raspberrypi ~ $ aplay -l
 Subdevices: 1/1
 Subdevice #0: subdevice #0
 
-This should work as root but also with the default “pi” user of Raspbian. If you created another user, make sure it is part of the “audio” group, otherwise it won’t be able to access the sound card and aplay won’t list it.
+This should work as root but also with the default “pi” user of Raspbian. If you created another user, make sure it is part of the “audio” group, otherwise it won't be able to access the sound card and aplay won't list it.
 
-You can use aplay, to playback a WAV file. Note that aplayer won’t convert files that are in a format that is not natively supported from our drivers. (e.g. mono files or different sample rates). For other file formats (MP3, FLAC, …) We recommend to use mplayer.
+You can use aplay, to playback a WAV file. Note that aplayer won't convert files that are in a format that is not natively supported from our drivers. (e.g. mono files or different sample rates). For other file formats (MP3, FLAC, …) We recommend to use mplayer.
 
 sudo apt-get install mplayer
 
 Some users have reported problems with MP3 playback of mplayer. It seems, that the MP3 codec is not installed by default on all systems. We found the FLAC format to be best supported by mplayer.
 
-Depending of the board you’re using it will show another HiFiBerry sound card (DAC,DAC+, Digi or Amp)
+Depending of the board you're using it will show another HiFiBerry sound card (DAC,DAC+, Digi or Amp)
 
 Device not recognised?
 This could be caused by typos in config.txt or blacklisted drivers. Add
@@ -127,48 +126,5 @@ and the output of
 sudo vcdbg log msg
 
 Last updated: March 14, 2024 
-
-
-Notes:
-
-https://stackoverflow.com/questions/78875079/how-to-connect-alsa-audio-to-docker
-
-I was able to fix it using pipewire, as described in this stackoverflow answer: Answer
-
-My changes to the Dockerfile were:
-
-RUN apt update && apt upgrade -y && \
-apt install -y wget gcc swig libmariadb-dev pipewire-alsa pipewire libasound2-dev alsa-utils
-and in the docker compose I changed the following:
-
-backend:
-    image: callsimulator-docker-local.bin.swisscom.com/backend:0.13
-    depends_on:
-      - db
-      - asterisk
-    volumes:
-      - ${PWD}/.env:/app/.env
-      - /run/user/1000/pipewire-0:/tmp/pipewire-0
-    environment:
-      - XDG_RUNTIME_DIR=/tmp
-    privileged: true
-    ports:
-      - "8000:8000"
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-
-
-https://gist.github.com/the-spyke/2de98b22ff4f978ebf0650c90e82027e?permalink_comment_id=3976215
-
-ALSA
-Install the ALSA plug-in:
-
-$ sudo apt install pipewire-audio-client-libraries
-And copy the config file from PipeWire docs (provided by the plug-in) into the ALSA configuration directory:
-
-$ sudo cp /usr/share/doc/pipewire/examples/alsa.conf.d/99-pipewire-default.conf /etc/alsa/conf.d/
-Check if you have other (like Pulse) configs in the /etc/alsa/conf.d/ installed by something else. You might want to remove them.
 
 

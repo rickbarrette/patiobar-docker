@@ -1,21 +1,20 @@
-FROM alpine:latest
+FROM node:current-alpine
 
 RUN apk update
 
-RUN apk add pianobar bash openssl alsa-utils alsaconf
+RUN apk add pianobar bash openssl alsa-utils alsaconf screen
 
 WORKDIR /root
 
 COPY . .
 
-#UN chmod a+x /root/bin/*
+RUN chmod a+x /root/bin/*
 
-#UN chmod a+x /root/Patiobar/install.sh
+RUN chmod a+x /root/Patiobar/install.sh
 
-#UN /bin/bash -v /root/Patiobar/install.sh
+RUN cd /root/Patiobar && /bin/bash -v /root/Patiobar/install.sh
 
-#CMD ["/bin/sh /root/bin/pbstart"]
-#NTRYPOINT sh /root/bin/pbstart
-ENTRYPOINT /root/bin/pbtest
+CMD ["/bin/sh /root/bin/pbstart"]
+ENTRYPOINT sh /root/bin/pbstart
 
-#EXPOSE 3000
+EXPOSE 3000

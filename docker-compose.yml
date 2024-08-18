@@ -4,7 +4,11 @@ services:
 
   patiobar:
     build: . #See Dockerfile for build version
+    container_name: patiobar
     ports:
       - 3000:3000
     volumes:
       - /dev/snd/:/dev/snd/ 
+      - ./etc/amixer-webui.conf:/etc/amixer-webui.conf
+      - ./etc/asound.conf:/etc/asound.conf
+      - ./config:/root/.config/pianobar/config

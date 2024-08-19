@@ -1,0 +1,3 @@
+[submodule "Patiobar"]
+	path = Patiobar
+	url = https://github.com/topkecleon/Patiobar.git

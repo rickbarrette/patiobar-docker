@@ -30,7 +30,7 @@ fi
 
 echo "Testing $VERSION..."
 for script in app/bin/* docker/entrypoint.sh publish.sh; do sh -n "$script"; done
-git archive HEAD app | docker run --rm -i node:22-trixie-slim sh -c \
+git archive HEAD app | docker run --rm -i node:20-bookworm-slim sh -c \
   'mkdir /t && cd /t && tar -xf - && cd app && npm ci --no-audit --no-fund >/dev/null && npm test'
 
 # Several platforms need a docker-container builder, which pushes as it builds

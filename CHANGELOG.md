@@ -1,6 +1,9 @@
 # Changelog
 
-## 2026.11.1
+## 2026.11.2
+
+(2026.11.1 was tagged but never published: its base image had no 32-bit Raspberry Pi build. 2026.11.2 is
+the same release on plain Debian with Debian's Node.js 20, so it runs on 32-bit Pi OSes too.)
 
 A new web remote that installs on a phone, with station management, a schedule you edit in the app, and spoken
 announcements.

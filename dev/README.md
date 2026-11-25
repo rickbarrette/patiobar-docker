@@ -18,6 +18,6 @@ What it can't test: real Pandora behaviour and errors, the sound card, the volum
 (amixer needs a card), and playing the whistle or announcements (aplay needs a card;
 speech synthesis itself does run).
 
-Unit tests: `cd app && npm test` (Node 22).
+Unit tests: `cd app && npm test` (Node 20 or newer).
 
 `fake-pandora.crt`/`.key` are a self-signed certificate for 127.0.0.1, used only by the fake.

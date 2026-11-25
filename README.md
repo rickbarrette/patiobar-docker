@@ -90,7 +90,7 @@ The stack's environment variables (Portainer, or `.env`) hold only what the app 
 | `PANDORA_PASSWORD` | | Pandora password (required) |
 | `PANDORA_STATION` | first station | Station for the very first start: the number at the end of its pandora.com URL. After that the radio remembers the last station played. |
 | `TZ` | `America/New_York` | Time zone for the schedule (handles daylight saving) |
-| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.1` |
+| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.2` |
 
 Rarely needed (add to the compose file's `environment`): `ALSA_CARD` (default `0`; the Amp2's card number or name
 if it isn't card 0), `MIXER_CONTROL` (default `Digital`, the Amp2's volume control),

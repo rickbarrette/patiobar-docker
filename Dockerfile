@@ -13,9 +13,12 @@ RUN set -eux; \
     curl -fsSL -o /opt/piper/voice.onnx "https://huggingface.co/rhasspy/piper-voices/resolve/main/$PIPER_VOICE.onnx"; \
     curl -fsSL -o /opt/piper/voice.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/$PIPER_VOICE.onnx.json"
 
-FROM node:22-trixie-slim
+# Debian's own Node.js (20.x): the official node images have no 32-bit ARM build on trixie.
+# openssl-provider-legacy supplies Blowfish for the Pandora API.
+FROM debian:trixie-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends pianobar alsa-utils ca-certificates curl tini tzdata \
+    && apt-get install -y --no-install-recommends nodejs npm openssl-provider-legacy \
+       pianobar alsa-utils ca-certificates curl tini tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=piper /opt/piper /opt/piper
 

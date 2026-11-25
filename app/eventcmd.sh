@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 
 host="http://127.0.0.1"
-port=80
+port=${PORT:-3000}
 baseurl="${host}:${port}"
 
 
 # Here be dragons! #
 # (Don't change anything below) #
 
-stationList="/run/user/1000/stationList"
+stationList="${RUNTIME_DIR:-/run/patiobar}/stationList"
 savedStationList=~/.config/pianobar/stationList
-currentSong="/run/user/1000/currentSong"
+currentSong="${RUNTIME_DIR:-/run/patiobar}/currentSong"
 # rm ~/log
 while read L; do
   # echo $L>>~/log
@@ -22,15 +22,15 @@ done < <(grep -e '^\(title\|artist\|album\|stationName\|songStationName\|pRet\|p
 
 
 
-post () {
+# POST to the web server with the named song fields as URL-encoded query parameters
+postsong () {
 	url=${baseurl}${1}
-	curl -s -XPOST $url >/dev/null 2>&1
-}
-
-clean () {
-	query=$1
-	clean=$(echo $query | sed 's/ /%20/g')
-	post $clean
+	shift
+	args=()
+	for field in "$@"; do
+		args+=(--data-urlencode "${field}=${!field}")
+	done
+	curl -s -G -X POST "${args[@]}" "$url" >/dev/null 2>&1
 }
 
 stationList () {
@@ -52,28 +52,23 @@ stationList () {
 
 case "$1" in
 	songstart)
-		query="/start/?title=${title}&artist=${artist}&coverArt=${coverArt}&album=${album}&rating=${rating}&stationName=${stationName}&songStationName=${songStationName}"
-		clean "$query"
-
 		echo -n "${artist},,,${title},,,${album},,,${coverArt},,,${rating},,,${stationName},,,${songStationName},,,end" > "$currentSong"
-
 		stationList
+		postsong /start/ title artist coverArt album rating stationName songStationName
 		;;
 
 #	songfinish)
 #		;;
 
 	songlove)
-		query="/lovehate/?rating=${rating}"
-		clean $query
+		postsong /lovehate/ rating
 		;;
 
 #	songshelf)
 #		;;
 
 	songban)
-		query="/lovehate/?rating=${rating}"
-		clean $query
+		postsong /lovehate/ rating
 		;;
 
 #	songbookmark)

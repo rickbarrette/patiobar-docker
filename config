@@ -1,7 +1,0 @@
-user = user@example.com
-password = password
-autostart_station = 3167995034776208104
-audio_quality = high
-event_command = /root/Patiobar/eventcmd.sh
-fifo = /root/Patiobar/ctl
-

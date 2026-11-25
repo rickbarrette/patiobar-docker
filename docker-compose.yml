@@ -1,39 +1,45 @@
-version: '3.1'
-
+# Portainer stack (or `docker compose up -d` with a .env file next to this one).
+# Set PANDORA_USER and PANDORA_PASSWORD in Portainer's stack environment variables; see .env.example.
 services:
-
   traefik:
-    image: traefik
-    container_name: traefik
+    image: traefik:v3
     restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      # Dashboard at http://<pi>:8080 (no login; shop LAN only)
+      - --api.dashboard=true
+      - --api.insecure=true
     ports:
       - 80:80
       - 8080:8080
-    command:
-      #- "--log.level=DEBUG"
-      - "--api.insecure=true"
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--entryPoints.web.address=:80"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
   patiobar:
-    build: . #See Dockerfile for build version
+    image: barrettefab/patiobar:${PATIOBAR_TAG:-latest}
     container_name: patiobar
     restart: unless-stopped
-    ports:
-      - 3000:3000
-    volumes:
-      - ./etc/amixer-webui.conf:/etc/amixer-webui.conf
-      - ./etc/asound.conf:/etc/asound.conf
-      - ./config:/root/.config/pianobar/config
     devices:
       - /dev/snd:/dev/snd
+    environment:
+      PANDORA_USER: ${PANDORA_USER:?set PANDORA_USER}
+      PANDORA_PASSWORD: ${PANDORA_PASSWORD:?set PANDORA_PASSWORD}
+      PANDORA_STATION: ${PANDORA_STATION:-}
+      TZ: ${TZ:-America/New_York}
+      AUTOSTART: ${AUTOSTART:-true}
+      WHISTLE_ENABLED: ${WHISTLE_ENABLED:-true}
+      WHISTLE_SCHEDULE: ${WHISTLE_SCHEDULE:-0 9,12,17 * * 1-5;30 12 * * 1-5}
+      WHISTLE_VOLUME: ${WHISTLE_VOLUME:-90%}
+    volumes:
+      - pianobar:/root/.config/pianobar
     labels:
-      traefik.enable: true
-      traefik.http.routers.patiobar.rule: Host(`{any:.+}`)
+      traefik.enable: "true"
+      # Answers on any host name: http://radio/, http://192.168.0.2/
+      traefik.http.routers.patiobar.rule: PathPrefix(`/`)
       traefik.http.routers.patiobar.entrypoints: web
-      traefik.http.routers.patiobar.service: patiobar-service
-      traefik.http.services.patiobar-service.loadbalancer.server.port: 3000
+      traefik.http.services.patiobar.loadbalancer.server.port: "3000"
 
+volumes:
+  pianobar:

@@ -1,8 +1,7 @@
-/* jshint esversion:6, node: true */
+/* jshint esversion:8, node: true */
 
 'use strict';
 
-// TODO - real logging framework...
 // add timestamps in front of log messages
 require('console-stamp')(console, {
     metadata: function () {
@@ -15,225 +14,185 @@ require('console-stamp')(console, {
     }
 });
 
-let inactivity = 0;
-let currentVolume = 0;
-let newVolume = 0;
 const
-    inactivityThreshold = 30, // minutes
     express = require('express'),
-    app = require('express')(),
+    app = express(),
     server = require('http').createServer(app),
     io = require('socket.io')(server),
     fs = require('fs'),
+    path = require('path'),
     child_process = require('child_process'),
 
-    fifo = process.env.PIANOBAR_FIFO || 'ctl',
-    listenPort = 80,
+    inactivityThreshold = parseInt(process.env.INACTIVITY_MINUTES || '30', 10), // 0 = never stop
+    listenPort = parseInt(process.env.PORT || '3000', 10),
+    runtimeDir = process.env.RUNTIME_DIR || '/run/patiobar',
+    fifo = process.env.PIANOBAR_FIFO || path.join(runtimeDir, 'ctl'),
+    mixerControl = process.env.MIXER_CONTROL || 'Digital',
 
-    patiobarCtl = process.env.HOME + '/Patiobar/patiobar.sh',
-    stationList = process.env.HOME + "/.config/pianobar/stationList",
-
-    volumeGetCtl = "/usr/bin/amixer sget 'Master'",
-    volumeSetCtl = "/usr/bin/amixer sset 'Master' ",
-    volumeRegEx = /Front Left: Playback (\d+)/,
-    volumeMax = 65536,
-    volumeMin = 0,
+    patiobarCtl = path.join(__dirname, 'patiobar.sh'),
+    whistleCmd = process.env.WHISTLE_COMMAND || '/usr/local/bin/whistle',
+    stationList = path.join(process.env.HOME, '.config/pianobar/stationList'),
+    currentSongFile = path.join(runtimeDir, 'currentSong'),
+    pausePlayTouchFile = path.join(runtimeDir, 'pause'),
 
     pianobarOffImageURL = '',
+    songTemplate = Object.freeze({
+        artist: '', title: '', album: '',
+        coverArt: pianobarOffImageURL, rating: '',
+        stationName: '', songStationName: '', isplaying: false, isrunning: false
+    });
 
-    currentSongFile = '/run/user/1000/currentSong',
-    pausePlayTouchFile = '/run/user/1000/pause'; // perhaps this should move to ./config/patiobar/pause
+let inactivity = 0;
+let currentVolume = readVolume();
+let newVolume = currentVolume;
 
-// Routing
-app.use(express.static(__dirname + '/views'));
+app.use(express.static(path.join(__dirname, 'views')));
 
 function isPianobarPlaying() {
     return !fs.existsSync(pausePlayTouchFile);
 }
 
-// need to use a command to really check
+// patiobar.sh status-pianobar exits non-zero when pianobar is running
 function isPianobarRunning(notify = true) {
     const pb_status = child_process.spawnSync(patiobarCtl, ['status-pianobar']);
     const result = pb_status.status !== 0;
-    console.info('isPatiobarRunning ' + pb_status.status + " "+ result + " " + notify);
     if (!result && notify) {
-        console.warn("notify stopped");
         notifyStopped();
     }
     return result;
 }
 
 function readCurrentSong() {
-    const songTemplate = {
-        artist: '', title: '', album: '',
-        coverArt: pianobarOffImageURL, rating: '',
-        stationName: '', songStationName: '', isplaying: false, isrunning: false
-    };
-
     if (fs.existsSync(currentSongFile)) {
-        const currentSong = fs.readFileSync(currentSongFile).toString();
-        const a = currentSong.split(',,,');
+        const a = fs.readFileSync(currentSongFile).toString().split(',,,');
         if (a[0] === 'PIANOBAR_STOPPED') {
-            return (songTemplate);
-        } else {
-            return ({
-                artist: a[0],
-                title: a[1],
-                album: a[2],
-                coverArt: a[3],
-                rating: a[4],
-                stationName: a[5],
-                songStationName: a[6],
-                isplaying: isPianobarPlaying(),
-                isrunning: isPianobarRunning()
-            });
+            return Object.assign({}, songTemplate);
         }
-    } else {
-        console.error('No current song file');
-        return (songTemplate);
+        return {
+            artist: a[0],
+            title: a[1],
+            album: a[2],
+            coverArt: a[3],
+            rating: a[4],
+            stationName: a[5],
+            songStationName: a[6],
+            isplaying: isPianobarPlaying(),
+            isrunning: isPianobarRunning()
+        };
     }
+    console.error('No current song file');
+    return Object.assign({}, songTemplate);
 }
 
 function clearFIFO() {
     try {
-        child_process.spawnSync('dd', ['if=', fifo, 'iflag=nonblock', 'of=/dev/null']);
+        child_process.spawnSync('dd', ['if=' + fifo, 'iflag=nonblock', 'of=/dev/null']);
     } catch (err) {
         console.error('EAGAIN type errors happen often (resource not available): ' + err.message);
     }
 }
 
-//function systemSync(cmd, verbose, quiet){
-//	return child_process.exec(cmd, (err, stdout, stderr) => {
-//	  console.info('should be quiet:', quiet);
-//		if (err) {
-//			console.error('Command | Error', cmd, err);
-//		}
-//	verbose && console.debug('stdout is:' + stdout);
-//	verbose && console.debug('stderr is:' + stderr);
-//	})
-//}
-
-function pctVol(vol) {
-    const rel = vol - volumeMin;
-    const range = volumeMax - volumeMin;
-    const pct = ((rel / range) * 100) | 0;
-    return Math.max(0, Math.min(100, pct));
+// Hardware volume of the sound card, in percent (amixer -M: the scale people hear)
+function readVolume() {
+    try {
+        const out = child_process.execFileSync('amixer', ['-M', 'sget', mixerControl]).toString();
+        const match = out.match(/\[(\d+)%\]/);
+        if (match) return parseInt(match[1], 10);
+    } catch (err) {
+        console.error('Could not read volume of mixer control "' + mixerControl + '": ' + err.message);
+    }
+    return 0;
 }
 
 function volume(action) {
     switch (action) {
         case 'up':
-            if (currentVolume < 100 && newVolume < 100) {
-                newVolume++;
-            }
+            if (newVolume < 100) newVolume++;
             break;
         case 'down':
-            if (currentVolume > 0 || newvolume > 0) {
-                newVolume--;
-            }
+            if (newVolume > 0) newVolume--;
             break;
         case 'get':
             return {'volume': currentVolume};
-        default:
-        	try {
-        	  newVolume = parseInt(action);
-        	} catch (error) {
-						console.error("error parsing new volume: "+action+"\n"+error.message);
-        	}
+        default: {
+            const parsed = parseInt(action, 10);
+            if (isNaN(parsed)) {
+                console.error('error parsing new volume: ' + action);
+            } else {
+                newVolume = Math.max(0, Math.min(100, parsed));
+            }
+        }
     }
     return {'volume': newVolume};
 }
 
 function setVolume() {
-	if (newVolume != currentVolume) {
-		currentVolume = newVolume;
-  	const setVolume = " " + (Math.floor((volumeMax - volumeMin) * (currentVolume / 100)) + volumeMin);
-    console.info(child_process.execSync(volumeSetCtl + setVolume).toString());
-    console.info('volume set to '+setVolume+" ("+currentVolume+"%)");
-	}
+    if (newVolume === currentVolume) return;
+    currentVolume = newVolume;
+    try {
+        child_process.execFileSync('amixer', ['-q', '-M', 'sset', mixerControl, currentVolume + '%']);
+        console.info('volume set to ' + currentVolume + '%');
+    } catch (err) {
+        console.error('Could not set volume: ' + err.message);
+    }
 }
 
 function PidoraCTL(action) {
-    // this might be a blocking write, which is problematic if patiobar is not reading...
-    fs.open(fifo, 'w', '0644', function (error, fd) {
+    // Opening a fifo for writing blocks until pianobar reads it, so only write while it runs
+    if (!isPianobarRunning(false)) {
+        console.warn('pianobar is not running; ignoring command ' + JSON.stringify(action));
+        return;
+    }
+    fs.open(fifo, 'w', function (error, fd) {
         if (error) {
-            if (fd) {
-                fs.close(fd);
-            }
             console.error('Error opening fifo: ' + error);
             return;
         }
-
-        const buf = new Buffer.from(action);
-        fs.write(fd, buf, 0, action.length, null, function (error, written) {  // is there a need for f(error, written, buffer)
-            if (fd) {
-                fs.close(fd, function (err) {
-                    if (err) console.error('Error closing fifo: ' + error);
-                });
-            }
+        const buf = Buffer.from(action);
+        fs.write(fd, buf, 0, buf.length, null, function (error, written) {
+            fs.close(fd, function (err) {
+                if (err) console.error('Error closing fifo: ' + err);
+            });
             if (error) {
                 console.error('Error writing to fifo: ' + error);
+            } else if (written === buf.length) {
+                console.info(action.trim() + ' has been written successfully!');
             } else {
-                if (written === action.length) {
-                    console.info(action.trim('\n') + ' has been written successfully!');
-                } else {
-                    console.error('Error: Only wrote ' + written + ' out of ' + action.length + ' bytes to fifo.');
-                }
+                console.error('Error: Only wrote ' + written + ' out of ' + buf.length + ' bytes to fifo.');
             }
         });
-    })
-    // if only pianobar supported more events....
-    // right now this just provides some extra logic around play/pause
-    // of course if pianobar is controlled directly (outside of patiobar),
-    // this extra handling does not get called, and the logic fails...
+    });
+    // pianobar has no pause/play events, so track it here (the whistle does the same)
     switch (action) {
-        case 'S' :
-            fs.closeSync(fs.openSync(pausePlayTouchFile, 'a')); // touch the pause file
+        case 'S':
+            fs.closeSync(fs.openSync(pausePlayTouchFile, 'a'));
             break;
-        case 'P' :
-            // Do not care about errors (particularly file didn't exist)
-            fs.unlink(pausePlayTouchFile, () => {
-            });  // is there a need for (err)
+        case 'P':
+            fs.unlink(pausePlayTouchFile, () => {});
             break;
     }
 }
 
 function ProcessCTL(action) {
-    const songTemplate = {
-        artist: '', title: '', album: '',
-        coverArt: pianobarOffImageURL, rating: '',
-        stationName: '', songStationName: '', isplaying: false, isrunning: false
-    };
     switch (action) {
         case 'start':
-            if (!isPianobarRunning()) {
-                io.emit('volume', volume('25'));
-                console.info('Starting Pianobar');
-                // pianobar starts in the running state, unless work is done to force it otherwise
-                // but wait for the first start message to change the playing from false to true
-                const songStatus = Object.assign(songTemplate, {
-                    title: 'pianobar is starting...',
-                    artist: ' ',
-                    isplaying: false,
-                    isrunning: false
-                });
-                io.emit('start', songStatus);
-            } else {
+            if (isPianobarRunning()) {
                 console.info('Pianobar is already running');
                 return;
             }
-
+            console.info('Starting Pianobar');
+            io.emit('start', Object.assign({}, songTemplate, {
+                title: 'pianobar is starting...',
+                artist: ' '
+            }));
             try {
-                // minimize any junk commands introduced while system was offline
-                clearFIFO();
-                PidoraCTL('P');  // if paused, start it
+                fs.unlink(pausePlayTouchFile, () => {});
                 const pb_start = child_process.spawnSync(patiobarCtl, ['start']);
                 if (pb_start.status !== 0) { // noinspection ExceptionCaughtLocallyJS
-                    throw pb_start.error;
+                    throw pb_start.error || new Error('patiobar.sh start exited ' + pb_start.status);
                 }
             } catch (err) {
                 console.error(err);
-                return;
             }
             break;
 
@@ -247,14 +206,22 @@ function ProcessCTL(action) {
             try {
                 const pb_stop = child_process.spawnSync(patiobarCtl, ['stop-pianobar']);
                 if (pb_stop.status !== 0) { // noinspection ExceptionCaughtLocallyJS
-                    throw pb_stop.error;
+                    throw pb_stop.error || new Error('patiobar.sh stop-pianobar exited ' + pb_stop.status);
                 }
             } catch (err) {
-                //console.error('Error in stopping Pianobar: ' + err.message);
                 console.error(err);
                 return;
             }
             notifyStopped();
+            break;
+
+        case 'whistle':
+            console.info('Blowing the whistle');
+            child_process.execFile(whistleCmd, function (err, stdout, stderr) {
+                if (stdout) console.info(stdout.trim());
+                if (err) console.error('whistle failed: ' + (stderr || err.message).trim());
+                refresh();
+            });
             break;
 
         // try to inform clients when patiobar is shutting down
@@ -263,67 +230,36 @@ function ProcessCTL(action) {
             console.info('Stopping Patiobar');
             break;
 
-        case 'system-stop':
-            io.emit('stop', songTemplate);
-            console.warn('Stopping System!');
-            PidoraCTL('q');
-            notifyStopped();
-            const system_stop = child_process.spawnSync(patiobarCtl, ['system-stop']);
-            if (system_stop.status !== 0) throw system_stop.error;
-            break;
-
-        case 'system-reboot':
-            io.emit('stop', songTemplate);
-            console.warn('Rebooting System!');
-            PidoraCTL('q');
-            notifyStopped();
-            const system_reboot = child_process.spawnSync(patiobarCtl, ['system-reboot']);
-            if (system_reboot.status !== 0) throw system_reboot.error;
-            break;
-
         default:
             console.warn('Unrecognized process action: ' + action);
             break;
     }
 }
 
-// TODO consider making this more responsive if add/rename station is added
-// TODO consider making this a remembered global variable
 function readStations() {
     if (fs.existsSync(stationList)) {
-        const list = fs.readFileSync(stationList).toString().split('\n');
-        return {'stations': list};
-    } else {
-        console.error('cannot find: ' + stationList);
-        return "";
+        return {'stations': fs.readFileSync(stationList).toString().split('\n')};
     }
+    console.error('cannot find: ' + stationList);
+    return '';
 }
 
 let socketlist = [];
 
 function removeSocket(socket, user_id) {
     if (socketlist.includes(socket)) {
-        socketlist.splice(socketlist.indexOf(socket), 1)
+        socketlist.splice(socketlist.indexOf(socket), 1);
     } else {
         console.warn('Socket was not in active list when disconnecting: ', user_id);
     }
 }
 
 io.on('connection', function (socket) {
-    // remotePort is often Wrong (or at least seemed to be with old library)
     const user_id = socket.request.connection.remoteAddress + ':' + socket.request.connection.remotePort + ' | ' + socket.id;
-    // make this value available in exit block, etc.
     socket.user_id = user_id;
 
     socketlist.push(socket);
     console.info('A user connected', user_id);
-
-    // disconnect seems to fire.  Not sure about close... TODO remove if needed.
-    socket.on('close', function () {
-        console.info('socket closed', user_id);
-        removeSocket(socket, user_id);
-        socket.disconnect(0);
-    });
 
     socket.emit('start', readCurrentSong());
     socket.emit('stations', readStations());
@@ -332,32 +268,27 @@ io.on('connection', function (socket) {
     socket.on('disconnect', function () {
         console.info('User disconnected (client closed)', user_id);
         removeSocket(socket, user_id);
-        socket.disconnect(0);
     });
 
     socket.on('process', function (data) {
         console.info('User request:', data, user_id);
-        const action = data.action;
-        ProcessCTL(action);
+        ProcessCTL(data.action);
     });
 
-    // nothing calls this yet, but planning ahead
     socket.on('query', function (data) {
         console.info('User request:', data, user_id);
         switch (data.query) {
-            case 'currrentSong' :
+            case 'currentSong':
+            case 'currentStation':
                 socket.emit('query', readCurrentSong());
                 break;
-            case 'currentStation' :
-                socket.emit('query', readCurrentSong());
-                break;
-            case 'allStations' :
+            case 'allStations':
                 socket.emit('query', readStations());
                 break;
-            case 'volume' :
+            case 'volume':
                 socket.emit('volume', volume('get'));
                 break;
-            case '*' :
+            default:
                 console.warn('Unknown request');
                 break;
         }
@@ -371,158 +302,100 @@ io.on('connection', function (socket) {
         switch (action) {
             case '(':
                 io.emit('volume', volume('down'));
-                console.info('volume down');
                 return;
             case ')':
                 io.emit('volume', volume('up'));
-                console.info('volume up');
                 return;
             case 'v':
                 io.emit('volume', volume(data.action.substring(1)));
-                console.info('set volume: ' + data.action.substring(1));
                 return;
         }
         PidoraCTL(action);
     });
 
     socket.on('changeStation', function (data) {
+        console.info('User request:', data, user_id);
         if (!isPianobarRunning()) {
-            console.warn("changeStation startign pianobar");
             ProcessCTL('start');
         }
-        console.info('User request:', data, user_id);
-        const stationId = data.stationId;
-        const cmd = 's' + stationId + '\n';
-        PidoraCTL(cmd);
+        PidoraCTL('s' + data.stationId + '\n');
         refresh();
     });
+});
 
-    app.get('/inactivity', function (request, response) {
-        inactivityTracker();
-        response.send("Inactivity: " + inactivity + "/" + inactivityThreshold + " minutes.\n");
+app.get('/inactivity', function (request, response) {
+    response.send('Inactivity: ' + inactivity + '/' + inactivityThreshold + ' minutes.\n');
+});
+
+app.get('/refresh', function (request, response) {
+    refresh();
+    response.send('refreshed clients\n');
+});
+
+// triggered by eventcmd.sh when a song starts
+app.post('/start', function (request, response) {
+    const q = request.query;
+    io.emit('stations', readStations());
+    io.emit('start', {
+        artist: q.artist,
+        title: q.title,
+        album: q.album,
+        coverArt: q.coverArt,
+        rating: q.rating,
+        stationName: q.stationName,
+        songStationName: q.songStationName,
+        isplaying: isPianobarPlaying(),
+        isrunning: isPianobarRunning()
     });
+    inactivity = 0;
+    response.send(q);
+});
 
-    app.get('/refresh', function (request, response) {
-        refresh();
-        response.send('refreshed clients\n');
-    });
-
-    // triggered by eventcmd.sh or other external drivers
-    app.post('/start', function (request, response) {
-        const artist = request.query.artist;
-        const title = request.query.title;
-        const album = request.query.album;
-        const coverArt = request.query.coverArt;
-        const rating = request.query.rating;
-        const stationName = request.query.stationName;
-        const songStationName = request.query.songStationName;
-        io.emit('stations', readStations());
-        if (!isPianobarPlaying()) PidoraCTL('P');  // if paused, start playing
-        io.emit('start', {
-            artist: artist,
-            title: title,
-            album: album,
-            coverArt: coverArt,
-            rating: rating,
-            stationName: stationName,
-            songStationName: songStationName,
-            isplaying: isPianobarPlaying(),
-            isrunning: isPianobarRunning()
-        });
-        inactivity = 0;
-        response.send(request.query);
-    });
-
-    app.post('/lovehate', function (request, response) {   // is there a need for f(request, response)
-        inactivity = 0;
-        const rating = request.query.rating;
-        io.emit('lovehate', {rating: rating});
-        console.log(request.query);
-        response.send(request.query);
-    });
-
+app.post('/lovehate', function (request, response) {
+    inactivity = 0;
+    io.emit('lovehate', {rating: request.query.rating});
+    response.send(request.query);
 });
 
 function notifyStopped() {
     fs.writeFile(currentSongFile, 'PIANOBAR_STOPPED,,,,', function (err) {
-        if (err) {
-            console.error(err);
-        } else {
-            console.info('Stop entry made in currentSong file!');
-        }
+        if (err) console.error(err);
     });
-    refresh();
 }
 
 function refresh() {
-		const isRunning = isPianobarRunning(false);
-		if (isRunning) {
-			inactivity = 0;
-    }
+    const isRunning = isPianobarRunning(false);
+    if (isRunning) inactivity = 0;
     io.emit(isRunning ? 'start' : 'stop', readCurrentSong());
     io.emit('stations', readStations());
     io.emit('volume', volume('get'));
 }
 
-function exitHandler(options, err) {
-    socketlist.forEach(function (socket) {
-        console.warn('Exit - disconnecting: ', socket.user_id, socket.connected);
-        // we could attempt to send a message to the socket to let the clients know the server is offline
-        // we really don't want to send a disconnect if we expect the client to keep trying once we come up
-        // socket.disconnect(0); // sending this would cause clients to not attempt to reconnect
-        // so let tcp cleanup happen naturally from the client side
-    });
-    socketlist = []; // because exitHandler gets called twice - by the interupt, and then by the exit
-
-    if (options.cleanup) {
-        ProcessCTL('patiobar-stopping');
-        io.close();
-        server.close();
-        console.info('clean');
-    }
-
-    if (err) console.warn(err.stack);
-    if (options.exit) {
-        console.info('Caught interrupt signal');
-        setTimeout(function () {
-            process.exit();
-        }, 5000);
+// Stop pianobar after a stretch with no new songs (e.g. left paused), so it isn't streaming to nobody
+function inactivityTracker() {
+    if (inactivityThreshold <= 0) return;
+    inactivity = Math.min(inactivity + 1, 1000000);
+    if (inactivity >= inactivityThreshold && inactivity <= inactivityThreshold + 2) { // try to stop 3 times
+        ProcessCTL('stop');
     }
 }
 
-function inactivityTracker() {
-    inactivity++;
-    console.info("inactivity=" + inactivity);
-    if (inactivity >= inactivityThreshold) {
-        if (inactivity <= (inactivityThreshold + 2)) { // try to stop 3 times
-            ProcessCTL('stop');
-        } else {
-            if (inactivity > 1000000) {
-                inactivity = 1000000;
-            }
-        }
-    }
+function shutdown() {
+    ProcessCTL('patiobar-stopping');
+    io.close();
+    server.close();
+    process.exit(0);
 }
 
 setInterval(setVolume, 500); // twice a second
-setInterval(inactivityTracker, 1000 * 60); // once a minute.
+setInterval(inactivityTracker, 1000 * 60); // once a minute
 
-process.on('exit', exitHandler.bind(null, {cleanup: true}));
-
-['SIGINT', 'SIGUSR1', 'uncaughtException', 'SIGTERM'].forEach((eventType) => {
-    process.on(eventType, exitHandler.bind(null, {exit: true}));
-});
-['SIGUSR2'].forEach((eventType) => { // allow nodemon to restart, rather than end process
-    process.on(eventType, exitHandler.bind(null, {cleanup: true, exit: false}));
-});
-// audit info for connected clients
+['SIGINT', 'SIGTERM'].forEach((signal) => process.on(signal, shutdown));
 process.on('SIGHUP', function () {
-    console.info('Connection Status (from HUP): ', io.sockets.sockets.length);
-    socketlist.forEach(function (socket) {
-        console.info(' status: ', socket.user_id, socket.connected);
-    });
+    console.info('Connected clients: ' + socketlist.length);
+    socketlist.forEach((socket) => console.info(' status: ', socket.user_id, socket.connected));
 });
-console.info(patiobarCtl);
-volume("25");
-// start the server after all other code is in place
-server.listen(listenPort);
+
+server.listen(listenPort, function () {
+    console.info('Patiobar listening on port ' + listenPort + ' (volume ' + currentVolume + '%)');
+});

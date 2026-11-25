@@ -28,6 +28,7 @@ services:
       PANDORA_USER: ${PANDORA_USER:?set PANDORA_USER}
       PANDORA_PASSWORD: ${PANDORA_PASSWORD:?set PANDORA_PASSWORD}
       PANDORA_STATION: ${PANDORA_STATION:-}
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
       TZ: ${TZ:-America/New_York}
     volumes:
       - data:/data

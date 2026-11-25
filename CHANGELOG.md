@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.11.3
+
+- **Home Assistant webhooks** under `/hook`: music on/off/toggle (in the plain `ON`/`OFF` form a RESTful switch
+  expects), pause, resume, next, station by name, volume, whistle, announcements, and a state endpoint for a
+  sensor. Optional `WEBHOOK_TOKEN` secret. A ready-made Home Assistant package is in `homeassistant/patiobar.yaml`.
+
 ## 2026.11.2
 
 (2026.11.1 was tagged but never published: its base image had no 32-bit Raspberry Pi build. 2026.11.2 is

@@ -14,6 +14,7 @@ const {Announcer} = require('./lib/announcer');
 const {Scheduler, upcoming} = require('./lib/scheduler');
 const {Store} = require('./lib/store');
 const {holidaysFor} = require('./lib/holidays');
+const {hooksRouter} = require('./lib/hooks');
 
 const env = process.env;
 const stamp = () => new Date().toLocaleString('sv-SE').replace(' ', 'T');
@@ -32,6 +33,7 @@ const config = {
     quality: env.PANDORA_AUDIO_QUALITY || 'high',
     defaultStation: env.PANDORA_STATION || null,
     whistleSound: env.WHISTLE_SOUND || path.join(__dirname, 'sounds/whistle.wav'),
+    webhookToken: env.WEBHOOK_TOKEN || '',
     chimeSound: env.CHIME_SOUND || path.join(__dirname, 'sounds/chime.wav'),
     version: (() => {
         try {
@@ -449,6 +451,33 @@ api.use((err, req, res, next) => {
 
 app.use('/api', api);
 
+// Webhooks for Home Assistant (see lib/hooks.js)
+app.use('/hook', hooksRouter({
+    token: config.webhookToken,
+    state: () => ({...pianobar.state, station: currentStation(), volume, announcing: announcer.current}),
+    musicOn,
+    musicOff: () => pianobar.stop(),
+    pause: () => pianobar.pause(),
+    resume: () => pianobar.resume(),
+    next: () => pianobar.next(),
+    setVolume: async (v) => {
+        volume = await audio.setVolume(v);
+        broadcast();
+        return volume;
+    },
+    playStation: (nameOrId) => {
+        const want = nameOrId.trim().toLowerCase();
+        const s = stations.find((st) => st.id === nameOrId.trim()) ||
+            stations.find((st) => st.name.toLowerCase() === want) ||
+            stations.find((st) => st.name.toLowerCase().includes(want));
+        if (!s) throw httpError(404, 'No station matches ' + JSON.stringify(nameOrId));
+        return playStation(s.id);
+    },
+    whistle,
+    announce,
+    log
+}));
+
 // pianobar's events, from eventcmd.sh on this machine only
 app.post('/event/:name', express.text({type: '*/*', limit: '100kb'}), (req, res) => {
     const from = req.socket.remoteAddress;
@@ -476,7 +505,7 @@ async function main() {
         log.warn('Sound card: ' + err.message);
     }
     server.listen(config.port, () => log.info('Patiobar ' + config.version + ' on port ' + config.port +
-        (fake ? ' (fake Pandora)' : '') + ', time zone ' + Intl.DateTimeFormat().resolvedOptions().timeZone));
+        (fake ? ' (fake Pandora)' : '') + (config.webhookToken ? ', webhook token set' : '') + ', time zone ' + Intl.DateTimeFormat().resolvedOptions().timeZone));
     await refreshStations();
     if (store.settings.player.autostart) startPlayer();
     scheduler.start();

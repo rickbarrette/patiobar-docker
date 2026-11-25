@@ -90,7 +90,8 @@ The stack's environment variables (Portainer, or `.env`) hold only what the app 
 | `PANDORA_PASSWORD` | | Pandora password (required) |
 | `PANDORA_STATION` | first station | Station for the very first start: the number at the end of its pandora.com URL. After that the radio remembers the last station played. |
 | `TZ` | `America/New_York` | Time zone for the schedule (handles daylight saving) |
-| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.2` |
+| `WEBHOOK_TOKEN` | none | Secret that [Home Assistant](#home-assistant) must send to `/hook`. Blank = no check. |
+| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.3` |
 
 Rarely needed (add to the compose file's `environment`): `ALSA_CARD` (default `0`; the Amp2's card number or name
 if it isn't card 0), `MIXER_CONTROL` (default `Digital`, the Amp2's volume control),
@@ -115,10 +116,59 @@ volume with the play history and pianobar's state, so it survives redeploys and 
 - **Announce**: type and press *Announce*, or tap a quick phrase.
 - **From a shell**: `docker exec patiobar whistle`, `docker exec patiobar announce "Customer at the front desk"`.
 - **API**: the app uses a small JSON API at `/api` (e.g. `POST /api/announce` with `{"text": "..."}`,
-  `POST /api/whistle`), so other systems on the shop network can trigger announcements.
+  `POST /api/whistle`). For automation, use the [webhooks](#home-assistant) instead.
 - **Logs**: Portainer's container logs, or `docker logs -f patiobar`: one line per scheduled action, station change
   and error.
 - **Traefik dashboard**: <http://192.168.0.2:8080/> (no login; it's only reachable on the shop network).
+
+## Home Assistant
+
+The radio has webhooks under `/hook` for Home Assistant (or anything that can send an HTTP request):
+
+| Request | Body | Does |
+|---|---|---|
+| `GET /hook/music` | | `ON` (playing) or `OFF` (stopped or paused), as plain text |
+| `POST /hook/music` | `ON`, `OFF` or `TOGGLE` | Start (or resume) / stop the music |
+| `POST /hook/music-on` | optional station | Start or resume; with a station, play that one |
+| `POST /hook/music-off`, `/pause`, `/resume`, `/toggle`, `/next` | | What they say |
+| `POST /hook/station` | station name, part of a name, or id | Play that station (starts the radio if it's off) |
+| `POST /hook/volume` | `0`-`100` | Set the amp volume |
+| `POST /hook/whistle` | | Blow the whistle |
+| `POST /hook/announce` | text, or `{"text": "...", "chime": false, "volume": 70}` | Speak it |
+| `GET /hook/state` | | JSON: `state` (`playing`/`paused`/`off`), `station`, `title`, `artist`, `album`, `art`, `volume`, `announcing` |
+
+Bodies can be plain text, JSON or a form (`station=Classic Rock`), or go in the query string. The whistle and
+announcements answer at once (`202`) and play in the background, so Home Assistant isn't left waiting. Each call
+is logged as `Hook: <name>`.
+
+**Token**: set `WEBHOOK_TOKEN` in the stack (any long random string, e.g. `openssl rand -hex 24`) and send it as
+`Authorization: Bearer <token>` (or an `X-Patiobar-Token` header, or `?token=`). Without it, anyone on the shop
+network can control the radio, which is also true of the web remote and `/api`.
+
+**Setup**: copy [homeassistant/patiobar.yaml](homeassistant/patiobar.yaml) into Home Assistant's `packages`
+folder (the file says how) and restart Home Assistant. You get:
+
+- `switch.shop_radio`: music on/off, for dashboards, automations and voice ("turn on the shop radio")
+- `sensor.shop_radio`: playing / paused / off, with the station and song as attributes
+- `rest_command.shop_radio_station`, `shop_radio_volume`, `shop_radio_next`, `shop_whistle`, `shop_announce`
+
+For example, music on when the shop alarm is disarmed:
+
+```yaml
+automation:
+  - alias: Shop radio on when the alarm is disarmed
+    triggers:
+      - trigger: state
+        entity_id: alarm_control_panel.shop
+        to: disarmed
+    actions:
+      - action: switch.turn_on
+        target: {entity_id: switch.shop_radio}
+      - action: rest_command.shop_announce
+        data: {message: "Good morning"}
+```
+
+Quick test from any computer: `curl -H "Authorization: Bearer <token>" -d ON http://192.168.0.2/hook/music`.
 
 ## HTTPS
 

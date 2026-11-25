@@ -1,15 +1,34 @@
-# Patiobar: Pandora (pianobar) with a web remote, plus the shop's factory whistle.
-# Built for the Raspberry Pi (arm64 / arm/v7) and PCs (amd64) by publish.sh.
-FROM node:22-alpine
+# Patiobar: the shop radio. Pandora (pianobar) with a web remote, schedule, whistle and spoken
+# announcements. Built for the Raspberry Pi (arm64 / arm/v7) and PCs (amd64) by publish.sh.
 
-RUN apk add --no-cache pianobar alsa-utils bash curl tini supercronic tzdata util-linux-misc
+# Piper text-to-speech: prebuilt binary + a US English voice, per architecture
+FROM debian:trixie-slim AS piper
+ARG TARGETARCH
+ARG PIPER_RELEASE=2023.11.14-2
+ARG PIPER_VOICE=en/en_US/lessac/medium/en_US-lessac-medium
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; arm) arch=armv7l ;; *) echo "no piper for $TARGETARCH"; exit 1 ;; esac; \
+    curl -fsSL "https://github.com/rhasspy/piper/releases/download/$PIPER_RELEASE/piper_linux_$arch.tar.gz" | tar -xz -C /opt; \
+    curl -fsSL -o /opt/piper/voice.onnx "https://huggingface.co/rhasspy/piper-voices/resolve/main/$PIPER_VOICE.onnx"; \
+    curl -fsSL -o /opt/piper/voice.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/$PIPER_VOICE.onnx.json"
 
-ENV TZ=America/New_York \
+FROM node:22-trixie-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends pianobar alsa-utils ca-certificates curl tini tzdata \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=piper /opt/piper /opt/piper
+
+ENV NODE_ENV=production \
+    NODE_OPTIONS=--openssl-legacy-provider \
+    TZ=America/New_York \
     PORT=3000 \
-    RUNTIME_DIR=/run/patiobar \
-    PIANOBAR_FIFO=/run/patiobar/ctl \
+    DATA_DIR=/data \
+    XDG_CONFIG_HOME=/data/config \
     MIXER_CONTROL=Digital \
-    ALSA_CARD=0
+    ALSA_CARD=0 \
+    PIPER_BIN=/opt/piper/piper \
+    PIPER_VOICE=/opt/piper/voice.onnx
 
 WORKDIR /app
 COPY app/package.json app/package-lock.json ./
@@ -17,15 +36,15 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY app/ ./
 COPY sounds/ ./sounds/
-COPY docker/libao.conf /etc/libao.conf
+COPY dev/ /dev-tools/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
-COPY docker/whistle /usr/local/bin/whistle
 COPY VERSION ./
+RUN ln -s /app/bin/whistle /usr/local/bin/whistle && ln -s /app/bin/announce /usr/local/bin/announce
 
-# Station list and pianobar state survive container rebuilds
-VOLUME /root/.config/pianobar
+# Settings, play history, station list and pianobar's state survive container rebuilds
+VOLUME /data
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/" || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+  CMD curl -sf -o /dev/null "http://127.0.0.1:${PORT}/api/state" || exit 1
 
-ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/entrypoint"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint"]

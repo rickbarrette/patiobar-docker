@@ -10,6 +10,7 @@
 #
 # The version is the VERSION file. Publish only a committed, tagged version, so every image matches a tag
 # in git: commit, bump VERSION, add it to CHANGELOG.md, tag it (git tag 2026.11.1), then run this.
+# The unit tests run first, in a throwaway container, and a failure stops it.
 set -euo pipefail
 
 IMAGE="${IMAGE:-barrettefab/patiobar}"
@@ -27,8 +28,10 @@ if [ "$(git rev-parse HEAD)" != "$(git rev-parse -q --verify "refs/tags/$VERSION
   echo "HEAD isn't tagged $VERSION: bump VERSION, commit and tag it first" >&2; exit 1
 fi
 
-echo "Checking scripts..."
-for script in app/*.sh docker/entrypoint.sh docker/whistle publish.sh; do bash -n "$script"; done
+echo "Testing $VERSION..."
+for script in app/bin/* docker/entrypoint.sh publish.sh; do sh -n "$script"; done
+git archive HEAD app | docker run --rm -i node:22-trixie-slim sh -c \
+  'mkdir /t && cd /t && tar -xf - && cd app && npm ci --no-audit --no-fund >/dev/null && npm test'
 
 # Several platforms need a docker-container builder, which pushes as it builds
 if ! docker buildx inspect "$BUILDER" >/dev/null 2>&1; then

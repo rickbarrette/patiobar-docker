@@ -1,401 +1,495 @@
-/* jshint esversion:8, node: true */
-
 'use strict';
+// Patiobar server: the web remote and API for the shop radio.
 
-// add timestamps in front of log messages
-require('console-stamp')(console, {
-    metadata: function () {
-        return ('[' + process.memoryUsage().rss + ']');
-    },
-    colors: {
-        stamp: 'yellow',
-        label: 'white',
-        metadata: 'green'
+const express = require('express');
+const http = require('http');
+const path = require('path');
+const fs = require('fs');
+const {Server} = require('socket.io');
+
+const {Pianobar, parseEventFields} = require('./lib/pianobar');
+const {Pandora} = require('./lib/pandora');
+const {Audio} = require('./lib/audio');
+const {Announcer} = require('./lib/announcer');
+const {Scheduler, upcoming} = require('./lib/scheduler');
+const {Store} = require('./lib/store');
+const {holidaysFor} = require('./lib/holidays');
+
+const env = process.env;
+const stamp = () => new Date().toLocaleString('sv-SE').replace(' ', 'T');
+const log = {
+    info: (...a) => console.log(stamp(), ...a),
+    warn: (...a) => console.warn(stamp(), 'WARN', ...a),
+    error: (...a) => console.error(stamp(), 'ERROR', ...a)
+};
+
+const fake = env.FAKE_PANDORA === 'true';
+const config = {
+    port: parseInt(env.PORT || '3000', 10),
+    dataDir: env.DATA_DIR || '/data',
+    user: fake ? (env.PANDORA_USER || 'test@example.com') : env.PANDORA_USER,
+    password: fake ? (env.PANDORA_PASSWORD || 'test') : env.PANDORA_PASSWORD,
+    quality: env.PANDORA_AUDIO_QUALITY || 'high',
+    defaultStation: env.PANDORA_STATION || null,
+    whistleSound: env.WHISTLE_SOUND || path.join(__dirname, 'sounds/whistle.wav'),
+    chimeSound: env.CHIME_SOUND || path.join(__dirname, 'sounds/chime.wav'),
+    version: (() => {
+        try {
+            return fs.readFileSync(path.join(__dirname, 'VERSION'), 'utf8').trim();
+        } catch (e) {
+            return 'dev';
+        }
+    })()
+};
+if (!config.user || !config.password) {
+    log.error('Set PANDORA_USER and PANDORA_PASSWORD');
+    process.exit(1);
+}
+
+const store = new Store(config.dataDir);
+const pandora = new Pandora({
+    username: config.user,
+    password: config.password,
+    endpoint: fake ? 'http://127.0.0.1/services/json/' : undefined
+});
+const configHome = env.XDG_CONFIG_HOME || path.join(env.HOME, '.config');
+const pianobar = new Pianobar({
+    configDir: path.join(configHome, 'pianobar'),
+    eventCommand: path.join(__dirname, 'bin/eventcmd.sh'),
+    extraConfig: fake ? {
+        rpc_host: '127.0.0.1',
+        rpc_tls_port: '443',
+        ca_bundle: env.FAKE_PANDORA_CA || '/dev-tools/fake-pandora.crt'
+    } : {},
+    log
+});
+const audio = new Audio({mixer: env.MIXER_CONTROL || 'Digital', piper: env.PIPER_BIN, voice: env.PIPER_VOICE, log});
+const announcer = new Announcer({audio, pianobar, log});
+
+// ---------------------------------------------------------------- state
+
+let stations = [];          // from the Pandora API
+let pandoraError = null;
+let volume = null;
+let pausedSince = null;
+let pendingCreate = null;   // station ids before a "create from this song", to find the new one
+
+function currentStation() {
+    const name = pianobar.state.station;
+    const s = stations.find((st) => st.name === name);
+    return name ? {id: s ? s.id : null, name} : null;
+}
+
+function snapshot() {
+    const quickMix = stations.find((s) => s.isQuickMix);
+    const p = pianobar.state;
+    return {
+        version: config.version,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        player: {
+            running: p.running,
+            starting: p.starting,
+            paused: p.paused,
+            song: p.song,
+            station: currentStation(),
+            error: p.error,
+            message: p.message
+        },
+        time: p.time,
+        volume,
+        stations: stations.map((s) => ({
+            id: s.id,
+            name: s.name,
+            art: s.art,
+            isQuickMix: s.isQuickMix,
+            inQuickMix: !!quickMix && quickMix.quickMixIds.includes(s.id),
+            allowDelete: s.allowDelete,
+            allowRename: s.allowRename,
+            allowAddMusic: s.allowAddMusic
+        })),
+        pandoraError,
+        announcing: announcer.current,
+        canSpeak: audio.canSpeak
+    };
+}
+
+// ---------------------------------------------------------------- web server
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+let broadcastTimer = null;
+function broadcast() {
+    if (broadcastTimer) return;
+    broadcastTimer = setTimeout(() => {
+        broadcastTimer = null;
+        io.emit('state', snapshot());
+    }, 150);
+}
+
+pianobar.on('state', () => {
+    pausedSince = pianobar.state.running && pianobar.state.paused ? (pausedSince || Date.now()) : null;
+    broadcast();
+});
+pianobar.on('time', (time) => io.volatile.emit('time', time));
+announcer.onChange(broadcast);
+
+pianobar.on('song', (song) => {
+    const station = currentStation();
+    store.addHistory({
+        at: new Date().toISOString(),
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        coverArt: song.coverArt,
+        station: song.stationName || (station && station.name) || '',
+        detailUrl: song.detailUrl,
+        rating: song.rating
+    });
+    if (station && station.id) store.updatePlayer({lastStationId: station.id});
+    io.emit('history', store.history.slice(0, 1));
+});
+
+pianobar.on('feedback', (name, fields) => {
+    store.rateHistory(fields.title, fields.artist, name === 'songlove' ? 1 : name === 'songban' ? 2 : 3);
+});
+
+pianobar.on('stations', async (name) => {
+    await refreshStations();
+    if (name === 'stationcreate' && pendingCreate) {
+        const created = stations.find((s) => !pendingCreate.has(s.id));
+        pendingCreate = null;
+        if (created) playStation(created.id);
     }
 });
 
-const
-    express = require('express'),
-    app = express(),
-    server = require('http').createServer(app),
-    io = require('socket.io')(server),
-    fs = require('fs'),
-    path = require('path'),
-    child_process = require('child_process'),
-
-    inactivityThreshold = parseInt(process.env.INACTIVITY_MINUTES || '30', 10), // 0 = never stop
-    listenPort = parseInt(process.env.PORT || '3000', 10),
-    runtimeDir = process.env.RUNTIME_DIR || '/run/patiobar',
-    fifo = process.env.PIANOBAR_FIFO || path.join(runtimeDir, 'ctl'),
-    mixerControl = process.env.MIXER_CONTROL || 'Digital',
-
-    patiobarCtl = path.join(__dirname, 'patiobar.sh'),
-    whistleCmd = process.env.WHISTLE_COMMAND || '/usr/local/bin/whistle',
-    stationList = path.join(process.env.HOME, '.config/pianobar/stationList'),
-    currentSongFile = path.join(runtimeDir, 'currentSong'),
-    pausePlayTouchFile = path.join(runtimeDir, 'pause'),
-
-    pianobarOffImageURL = '',
-    songTemplate = Object.freeze({
-        artist: '', title: '', album: '',
-        coverArt: pianobarOffImageURL, rating: '',
-        stationName: '', songStationName: '', isplaying: false, isrunning: false
-    });
-
-let inactivity = 0;
-let currentVolume = readVolume();
-let newVolume = currentVolume;
-
-app.use(express.static(path.join(__dirname, 'views')));
-
-function isPianobarPlaying() {
-    return !fs.existsSync(pausePlayTouchFile);
-}
-
-// patiobar.sh status-pianobar exits non-zero when pianobar is running
-function isPianobarRunning(notify = true) {
-    const pb_status = child_process.spawnSync(patiobarCtl, ['status-pianobar']);
-    const result = pb_status.status !== 0;
-    if (!result && notify) {
-        notifyStopped();
-    }
-    return result;
-}
-
-function readCurrentSong() {
-    if (fs.existsSync(currentSongFile)) {
-        const a = fs.readFileSync(currentSongFile).toString().split(',,,');
-        if (a[0] === 'PIANOBAR_STOPPED') {
-            return Object.assign({}, songTemplate);
-        }
-        return {
-            artist: a[0],
-            title: a[1],
-            album: a[2],
-            coverArt: a[3],
-            rating: a[4],
-            stationName: a[5],
-            songStationName: a[6],
-            isplaying: isPianobarPlaying(),
-            isrunning: isPianobarRunning()
-        };
-    }
-    console.error('No current song file');
-    return Object.assign({}, songTemplate);
-}
-
-function clearFIFO() {
-    try {
-        child_process.spawnSync('dd', ['if=' + fifo, 'iflag=nonblock', 'of=/dev/null']);
-    } catch (err) {
-        console.error('EAGAIN type errors happen often (resource not available): ' + err.message);
-    }
-}
-
-// Hardware volume of the sound card, in percent (amixer -M: the scale people hear)
-function readVolume() {
-    try {
-        const out = child_process.execFileSync('amixer', ['-M', 'sget', mixerControl]).toString();
-        const match = out.match(/\[(\d+)%\]/);
-        if (match) return parseInt(match[1], 10);
-    } catch (err) {
-        console.error('Could not read volume of mixer control "' + mixerControl + '": ' + err.message);
-    }
-    return 0;
-}
-
-function volume(action) {
-    switch (action) {
-        case 'up':
-            if (newVolume < 100) newVolume++;
-            break;
-        case 'down':
-            if (newVolume > 0) newVolume--;
-            break;
-        case 'get':
-            return {'volume': currentVolume};
-        default: {
-            const parsed = parseInt(action, 10);
-            if (isNaN(parsed)) {
-                console.error('error parsing new volume: ' + action);
-            } else {
-                newVolume = Math.max(0, Math.min(100, parsed));
-            }
-        }
-    }
-    return {'volume': newVolume};
-}
-
-function setVolume() {
-    if (newVolume === currentVolume) return;
-    currentVolume = newVolume;
-    try {
-        child_process.execFileSync('amixer', ['-q', '-M', 'sset', mixerControl, currentVolume + '%']);
-        console.info('volume set to ' + currentVolume + '%');
-    } catch (err) {
-        console.error('Could not set volume: ' + err.message);
-    }
-}
-
-function PidoraCTL(action) {
-    // Opening a fifo for writing blocks until pianobar reads it, so only write while it runs
-    if (!isPianobarRunning(false)) {
-        console.warn('pianobar is not running; ignoring command ' + JSON.stringify(action));
+// Restart pianobar if it dies on its own (network trouble), but not in a loop or after a bad login
+let restarts = [];
+pianobar.on('exit', ({unexpected, loginFailed}) => {
+    if (!unexpected || loginFailed) return;
+    restarts = restarts.filter((t) => Date.now() - t < 10 * 60 * 1000);
+    if (restarts.length >= 5) {
+        log.error('pianobar keeps stopping; not restarting it again');
         return;
     }
-    fs.open(fifo, 'w', function (error, fd) {
-        if (error) {
-            console.error('Error opening fifo: ' + error);
-            return;
-        }
-        const buf = Buffer.from(action);
-        fs.write(fd, buf, 0, buf.length, null, function (error, written) {
-            fs.close(fd, function (err) {
-                if (err) console.error('Error closing fifo: ' + err);
-            });
-            if (error) {
-                console.error('Error writing to fifo: ' + error);
-            } else if (written === buf.length) {
-                console.info(action.trim() + ' has been written successfully!');
-            } else {
-                console.error('Error: Only wrote ' + written + ' out of ' + buf.length + ' bytes to fifo.');
-            }
-        });
-    });
-    // pianobar has no pause/play events, so track it here (the whistle does the same)
-    switch (action) {
-        case 'S':
-            fs.closeSync(fs.openSync(pausePlayTouchFile, 'a'));
-            break;
-        case 'P':
-            fs.unlink(pausePlayTouchFile, () => {});
-            break;
+    restarts.push(Date.now());
+    setTimeout(() => {
+        if (!pianobar.state.running) startPlayer();
+    }, 10000);
+});
+
+async function refreshStations() {
+    try {
+        stations = await pandora.stations();
+        pandoraError = null;
+    } catch (err) {
+        pandoraError = err.message;
+        log.warn('Pandora: ' + err.message);
     }
+    broadcast();
 }
 
-function ProcessCTL(action) {
-    switch (action) {
-        case 'start':
-            if (isPianobarRunning()) {
-                console.info('Pianobar is already running');
-                return;
-            }
-            console.info('Starting Pianobar');
-            io.emit('start', Object.assign({}, songTemplate, {
-                title: 'pianobar is starting...',
-                artist: ' '
-            }));
-            try {
-                fs.unlink(pausePlayTouchFile, () => {});
-                const pb_start = child_process.spawnSync(patiobarCtl, ['start']);
-                if (pb_start.status !== 0) { // noinspection ExceptionCaughtLocallyJS
-                    throw pb_start.error || new Error('patiobar.sh start exited ' + pb_start.status);
-                }
-            } catch (err) {
-                console.error(err);
-            }
-            break;
-
-        case 'stop':
-            io.emit('stop', songTemplate);
-            if (!isPianobarRunning()) {
-                console.info('Pianobar is not running, so no need to stop');
-                return;
-            }
-            console.info('Stopping Pianobar');
-            try {
-                const pb_stop = child_process.spawnSync(patiobarCtl, ['stop-pianobar']);
-                if (pb_stop.status !== 0) { // noinspection ExceptionCaughtLocallyJS
-                    throw pb_stop.error || new Error('patiobar.sh stop-pianobar exited ' + pb_stop.status);
-                }
-            } catch (err) {
-                console.error(err);
-                return;
-            }
-            notifyStopped();
-            break;
-
-        case 'whistle':
-            console.info('Blowing the whistle');
-            child_process.execFile(whistleCmd, function (err, stdout, stderr) {
-                if (stdout) console.info(stdout.trim());
-                if (err) console.error('whistle failed: ' + (stderr || err.message).trim());
-                refresh();
-            });
-            break;
-
-        // try to inform clients when patiobar is shutting down
-        case 'patiobar-stopping':
-            io.emit('stop', songTemplate);
-            console.info('Stopping Patiobar');
-            break;
-
-        default:
-            console.warn('Unrecognized process action: ' + action);
-            break;
-    }
+function startPlayer(stationId) {
+    const id = stationId || store.settings.player.lastStationId || config.defaultStation;
+    const station = stations.find((s) => s.id === id);
+    pianobar.wantStation = station ? station.name : null;
+    pianobar.start({user: config.user, password: config.password, quality: config.quality, stationId: id});
 }
 
-function readStations() {
-    if (fs.existsSync(stationList)) {
-        return {'stations': fs.readFileSync(stationList).toString().split('\n')};
-    }
-    console.error('cannot find: ' + stationList);
-    return '';
+async function restartPlayer(stationId) {
+    await pianobar.stop();
+    startPlayer(stationId);
 }
 
-let socketlist = [];
-
-function removeSocket(socket, user_id) {
-    if (socketlist.includes(socket)) {
-        socketlist.splice(socketlist.indexOf(socket), 1);
+async function playStation(id) {
+    const station = stations.find((s) => s.id === id);
+    if (!station) throw httpError(404, 'No such station');
+    store.updatePlayer({lastStationId: id});
+    if (!pianobar.state.running) {
+        startPlayer(id);
+    } else if (pianobar.state.stations.includes(station.name)) {
+        pianobar.selectStation(station.name);
     } else {
-        console.warn('Socket was not in active list when disconnecting: ', user_id);
+        await restartPlayer(id); // pianobar doesn't know this station yet
     }
 }
 
-io.on('connection', function (socket) {
-    const user_id = socket.request.connection.remoteAddress + ':' + socket.request.connection.remotePort + ' | ' + socket.id;
-    socket.user_id = user_id;
-
-    socketlist.push(socket);
-    console.info('A user connected', user_id);
-
-    socket.emit('start', readCurrentSong());
-    socket.emit('stations', readStations());
-    socket.emit('volume', volume('get'));
-
-    socket.on('disconnect', function () {
-        console.info('User disconnected (client closed)', user_id);
-        removeSocket(socket, user_id);
-    });
-
-    socket.on('process', function (data) {
-        console.info('User request:', data, user_id);
-        ProcessCTL(data.action);
-    });
-
-    socket.on('query', function (data) {
-        console.info('User request:', data, user_id);
-        switch (data.query) {
-            case 'currentSong':
-            case 'currentStation':
-                socket.emit('query', readCurrentSong());
-                break;
-            case 'allStations':
-                socket.emit('query', readStations());
-                break;
-            case 'volume':
-                socket.emit('volume', volume('get'));
-                break;
-            default:
-                console.warn('Unknown request');
-                break;
-        }
-    });
-
-    socket.on('action', function (data) {
-        console.info('User request:', data, user_id);
-        const action = data.action.substring(0, 1);
-        // rebroadcast changes so all clients know the action was taken
-        io.emit('action', {action: action});
-        switch (action) {
-            case '(':
-                io.emit('volume', volume('down'));
-                return;
-            case ')':
-                io.emit('volume', volume('up'));
-                return;
-            case 'v':
-                io.emit('volume', volume(data.action.substring(1)));
-                return;
-        }
-        PidoraCTL(action);
-    });
-
-    socket.on('changeStation', function (data) {
-        console.info('User request:', data, user_id);
-        if (!isPianobarRunning()) {
-            ProcessCTL('start');
-        }
-        PidoraCTL('s' + data.stationId + '\n');
-        refresh();
-    });
-});
-
-app.get('/inactivity', function (request, response) {
-    response.send('Inactivity: ' + inactivity + '/' + inactivityThreshold + ' minutes.\n');
-});
-
-app.get('/refresh', function (request, response) {
-    refresh();
-    response.send('refreshed clients\n');
-});
-
-// triggered by eventcmd.sh when a song starts
-app.post('/start', function (request, response) {
-    const q = request.query;
-    io.emit('stations', readStations());
-    io.emit('start', {
-        artist: q.artist,
-        title: q.title,
-        album: q.album,
-        coverArt: q.coverArt,
-        rating: q.rating,
-        stationName: q.stationName,
-        songStationName: q.songStationName,
-        isplaying: isPianobarPlaying(),
-        isrunning: isPianobarRunning()
-    });
-    inactivity = 0;
-    response.send(q);
-});
-
-app.post('/lovehate', function (request, response) {
-    inactivity = 0;
-    io.emit('lovehate', {rating: request.query.rating});
-    response.send(request.query);
-});
-
-function notifyStopped() {
-    fs.writeFile(currentSongFile, 'PIANOBAR_STOPPED,,,,', function (err) {
-        if (err) console.error(err);
-    });
+// After changing stations through the API, pianobar's list is stale: restart it on a station
+async function afterStationChange(playId) {
+    await refreshStations();
+    if (!pianobar.state.running && !playId) return;
+    const current = currentStation();
+    const keep = current && stations.some((s) => s.id === current.id) ? current.id : null;
+    const id = playId || keep || (stations.find((s) => !s.isQuickMix) || {}).id;
+    if (id) store.updatePlayer({lastStationId: id});
+    await restartPlayer(id);
 }
 
-function refresh() {
-    const isRunning = isPianobarRunning(false);
-    if (isRunning) inactivity = 0;
-    io.emit(isRunning ? 'start' : 'stop', readCurrentSong());
-    io.emit('stations', readStations());
-    io.emit('volume', volume('get'));
+function whistle() {
+    return announcer.interrupt('Whistle', [{file: config.whistleSound}], store.settings.whistle.volume);
 }
 
-// Stop pianobar after a stretch with no new songs (e.g. left paused), so it isn't streaming to nobody
-function inactivityTracker() {
-    if (inactivityThreshold <= 0) return;
-    inactivity = Math.min(inactivity + 1, 1000000);
-    if (inactivity >= inactivityThreshold && inactivity <= inactivityThreshold + 2) { // try to stop 3 times
-        ProcessCTL('stop');
+function announce(text, {chime, volume: vol} = {}) {
+    const a = store.settings.announce;
+    const steps = [];
+    if (chime === undefined ? a.chime : chime) steps.push({file: config.chimeSound});
+    steps.push({say: text});
+    return announcer.interrupt('Announcement', steps, vol === undefined || vol === null ? a.volume : vol);
+}
+
+async function musicOn() {
+    if (!pianobar.state.running) startPlayer();
+    else if (pianobar.state.paused) pianobar.resume();
+}
+
+const scheduler = new Scheduler({
+    getSettings: () => store.settings,
+    log,
+    run: (entry) => {
+        switch (entry.action) {
+            case 'whistle': return whistle();
+            case 'announce': return announce(entry.text);
+            case 'music-on': return musicOn();
+            case 'music-off': return pianobar.stop();
+            default: return null;
+        }
     }
+});
+
+// Stop the stream after it's been left paused for a while
+setInterval(() => {
+    const limit = store.settings.player.autoStopPausedMinutes;
+    if (limit > 0 && pausedSince && Date.now() - pausedSince >= limit * 60000 && !announcer.current) {
+        log.info('Paused for ' + limit + ' minutes: stopping pianobar');
+        pianobar.stop();
+    }
+}, 60000);
+
+function httpError(status, message) {
+    const err = new Error(message);
+    err.status = status;
+    return err;
 }
 
-function shutdown() {
-    ProcessCTL('patiobar-stopping');
+const api = express.Router();
+api.use(express.json({limit: '100kb'}));
+
+api.get('/state', (req, res) => res.json(snapshot()));
+
+api.post('/player/:action', async (req, res) => {
+    const p = pianobar;
+    const needRunning = () => {
+        if (!p.state.running) throw httpError(409, 'The radio is off');
+    };
+    switch (req.params.action) {
+        case 'start': if (!p.state.running) startPlayer(); break;
+        case 'stop': await p.stop(); break;
+        case 'pause': needRunning(); p.pause(); break;
+        case 'resume': needRunning(); p.resume(); break;
+        case 'toggle':
+            if (!p.state.running) startPlayer();
+            else p.togglePause();
+            break;
+        case 'next': needRunning(); p.next(); break;
+        case 'love': needRunning(); p.love(); break;
+        case 'ban': needRunning(); p.ban(); break;
+        case 'tired': needRunning(); p.tired(); break;
+        case 'bookmark-song': needRunning(); p.bookmark('song'); break;
+        case 'bookmark-artist': needRunning(); p.bookmark('artist'); break;
+        default: throw httpError(404, 'Unknown action');
+    }
+    res.json({ok: true});
+});
+
+api.get('/explain', async (req, res) => {
+    if (!pianobar.state.song) throw httpError(409, 'Nothing is playing');
+    res.json({text: await pianobar.explain()});
+});
+
+api.get('/upcoming', async (req, res) => {
+    if (!pianobar.state.running) throw httpError(409, 'The radio is off');
+    res.json({songs: await pianobar.upcoming()});
+});
+
+api.put('/volume', async (req, res) => {
+    const v = Number(req.body.volume);
+    if (!Number.isFinite(v)) throw httpError(400, 'volume must be a number');
+    volume = await audio.setVolume(v);
+    broadcast();
+    res.json({volume});
+});
+
+api.post('/stations/refresh', async (req, res) => {
+    await refreshStations();
+    res.json(snapshot().stations);
+});
+
+api.post('/stations/:id/play', async (req, res) => {
+    await playStation(req.params.id);
+    res.json({ok: true});
+});
+
+api.post('/stations', async (req, res) => {
+    const {musicToken, fromCurrent} = req.body;
+    if (fromCurrent) {
+        if (!pianobar.state.song) throw httpError(409, 'Nothing is playing');
+        pendingCreate = new Set(stations.map((s) => s.id));
+        pianobar.createFromCurrent(fromCurrent === 'artist' ? 'artist' : 'song');
+        return res.json({ok: true});
+    }
+    if (!musicToken) throw httpError(400, 'musicToken is required');
+    const station = await pandora.createStation(String(musicToken));
+    await afterStationChange(station.id);
+    res.json(station);
+});
+
+function stationById(id) {
+    const s = stations.find((st) => st.id === id);
+    if (!s) throw httpError(404, 'No such station');
+    return s;
+}
+
+api.patch('/stations/:id', async (req, res) => {
+    const s = stationById(req.params.id);
+    const name = String(req.body.name || '').trim();
+    if (!name) throw httpError(400, 'Name is required');
+    await pandora.renameStation(s.token, name.slice(0, 100));
+    await afterStationChange();
+    res.json({ok: true});
+});
+
+api.delete('/stations/:id', async (req, res) => {
+    const s = stationById(req.params.id);
+    await pandora.deleteStation(s.token);
+    if (store.settings.player.lastStationId === s.id) store.updatePlayer({lastStationId: null});
+    await afterStationChange();
+    res.json({ok: true});
+});
+
+api.get('/stations/:id/details', async (req, res) => {
+    res.json(await pandora.stationDetails(stationById(req.params.id).token));
+});
+
+api.post('/stations/:id/seeds', async (req, res) => {
+    const s = stationById(req.params.id);
+    if (!req.body.musicToken) throw httpError(400, 'musicToken is required');
+    await pandora.addMusic(s.token, String(req.body.musicToken));
+    res.json(await pandora.stationDetails(s.token));
+});
+
+api.delete('/seeds/:id', async (req, res) => {
+    await pandora.deleteSeed(req.params.id);
+    res.json({ok: true});
+});
+
+api.delete('/feedback/:id', async (req, res) => {
+    await pandora.deleteFeedback(req.params.id);
+    res.json({ok: true});
+});
+
+api.put('/quickmix', async (req, res) => {
+    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String) : null;
+    if (!ids) throw httpError(400, 'ids must be a list');
+    await pandora.setQuickMix(ids);
+    await refreshStations();
+    res.json({ok: true});
+});
+
+api.get('/search', async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    if (!q) throw httpError(400, 'Search for something');
+    res.json(await pandora.search(q));
+});
+
+api.get('/genres', async (req, res) => res.json(await pandora.genres()));
+
+api.get('/history', (req, res) => res.json(store.history));
+
+api.get('/settings', (req, res) => {
+    const year = new Date().getFullYear();
+    res.json({
+        settings: store.settings,
+        holidays: holidaysFor(year).concat(holidaysFor(year + 1)),
+        upcoming: upcoming(store.settings, new Date(), 8),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        now: new Date().toISOString()
+    });
+});
+
+api.put('/settings', (req, res) => {
+    try {
+        store.saveSettings(req.body);
+    } catch (err) {
+        throw httpError(400, err.message);
+    }
+    res.json({settings: store.settings, upcoming: upcoming(store.settings, new Date(), 8)});
+});
+
+api.post('/whistle', async (req, res) => {
+    await whistle();
+    res.json({ok: true});
+});
+
+api.post('/announce', async (req, res) => {
+    const text = String(req.body.text || '').trim();
+    if (!text) throw httpError(400, 'Type something to announce');
+    if (text.length > 500) throw httpError(400, 'Keep it under 500 characters');
+    await announce(text, {chime: req.body.chime, volume: req.body.volume});
+    res.json({ok: true});
+});
+
+api.use((req, res) => res.status(404).json({error: 'Not found'}));
+// eslint-disable-next-line no-unused-vars
+api.use((err, req, res, next) => {
+    const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
+    if (status >= 500) log.error(req.method + ' ' + req.originalUrl + ': ' + err.message);
+    res.status(status).json({error: err.message});
+});
+
+app.use('/api', api);
+
+// pianobar's events, from eventcmd.sh on this machine only
+app.post('/event/:name', express.text({type: '*/*', limit: '100kb'}), (req, res) => {
+    const from = req.socket.remoteAddress;
+    if (from !== '127.0.0.1' && from !== '::1' && from !== '::ffff:127.0.0.1') return res.status(403).end();
+    pianobar.onEvent(req.params.name, parseEventFields(req.body || ''));
+    res.end();
+});
+
+app.get('/sw.js', (req, res, next) => {
+    res.set('Cache-Control', 'no-cache');
+    next();
+});
+app.use(express.static(path.join(__dirname, 'public'), {index: 'index.html'}));
+
+io.on('connection', (socket) => {
+    socket.emit('state', snapshot());
+});
+
+// ---------------------------------------------------------------- start
+
+async function main() {
+    try {
+        volume = await audio.getVolume();
+    } catch (err) {
+        log.warn('Sound card: ' + err.message);
+    }
+    server.listen(config.port, () => log.info('Patiobar ' + config.version + ' on port ' + config.port +
+        (fake ? ' (fake Pandora)' : '') + ', time zone ' + Intl.DateTimeFormat().resolvedOptions().timeZone));
+    await refreshStations();
+    if (store.settings.player.autostart) startPlayer();
+    scheduler.start();
+}
+
+async function shutdown() {
+    log.info('Shutting down');
+    scheduler.stop();
+    await pianobar.stop();
     io.close();
-    server.close();
     process.exit(0);
 }
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
-setInterval(setVolume, 500); // twice a second
-setInterval(inactivityTracker, 1000 * 60); // once a minute
-
-['SIGINT', 'SIGTERM'].forEach((signal) => process.on(signal, shutdown));
-process.on('SIGHUP', function () {
-    console.info('Connected clients: ' + socketlist.length);
-    socketlist.forEach((socket) => console.info(' status: ', socket.user_id, socket.connected));
-});
-
-server.listen(listenPort, function () {
-    console.info('Patiobar listening on port ' + listenPort + ' (volume ' + currentVolume + '%)');
-});
+main();

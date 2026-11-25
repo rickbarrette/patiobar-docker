@@ -1,12 +1,18 @@
 # Patiobar
 
-The shop radio: Pandora through a HiFiBerry Amp2 on a Raspberry Pi, with a phone-friendly web remote, and the
-factory whistle that marks the start and end of the work day.
+The shop radio: Pandora through a HiFiBerry Amp2 on a Raspberry Pi, run from a phone app, plus the factory
+whistle that marks the work day and spoken announcements over the speakers.
 
-- **Music**: [pianobar](https://github.com/PromyLOPh/pianobar) plays Pandora; the web remote is our fork of
-  [Patiobar](https://github.com/topkecleon/Patiobar) (MIT, see [app/LICENSE](app/LICENSE)), kept in [app/](app/).
-- **Whistle**: Mon–Fri at 09:00, 12:00, 12:30 and 17:00 Eastern it pauses the music, turns the amp up, plays
-  [sounds/whistle.wav](sounds/whistle.wav), puts the volume back and resumes.
+- **Music**: [pianobar](https://github.com/PromyLOPh/pianobar) plays Pandora. The web remote started as a fork of
+  [Patiobar](https://github.com/topkecleon/Patiobar) (MIT, see [app/LICENSE](app/LICENSE)) and is now our own,
+  in [app/](app/).
+- **Stations**: create them (search an artist, song or genre, or from what's playing), rename, delete, edit what
+  they're built from and their thumbs, and pick which go in the shuffle (QuickMix).
+- **Schedule**: the whistle (Mon–Fri 09:00, 12:00, 12:30, 17:00 Eastern by default), music on/off and
+  announcements at set times, skipping the holidays the shop takes off. Edited in the app.
+- **Announcements**: type something and the Pi says it (offline text-to-speech), with a chime; saved quick phrases.
+  The music pauses and resumes around it, like the whistle.
+- **Phone app**: add it to the home screen (see [Using it](#using-it)).
 - **Deployment**: one Docker image (`barrettefab/patiobar`), run as a Portainer stack with Traefik in front, so a
   dead SD card means: flash, set up the host, deploy the stack.
 
@@ -76,32 +82,49 @@ Without Portainer, the same thing from a checkout on the Pi: `cp .env.example .e
 
 ## Settings
 
-Set these as the stack's environment variables in Portainer (or in `.env`). Only the first two are required.
+The stack's environment variables (Portainer, or `.env`) hold only what the app can't:
 
 | Variable | Default | |
 |---|---|---|
-| `PANDORA_USER` | | Pandora account email |
-| `PANDORA_PASSWORD` | | Pandora password |
-| `PANDORA_STATION` | none | Station to start on: the number at the end of the station's pandora.com URL |
-| `AUTOSTART` | `true` | Start the music when the container starts |
-| `TZ` | `America/New_York` | Time zone for the whistle schedule (handles daylight saving) |
-| `WHISTLE_ENABLED` | `true` | Run the whistle schedule |
-| `WHISTLE_SCHEDULE` | `0 9,12,17 * * 1-5;30 12 * * 1-5` | Cron expressions separated by `;` |
-| `WHISTLE_VOLUME` | `90%` | Amp level while the whistle plays |
-| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.0` |
-| `ALSA_CARD` | `0` | Sound card number or name, if the Amp2 isn't card 0 (add it to the compose file's `environment`) |
-| `INACTIVITY_MINUTES` | `30` | Stop the music after this long without a new song (left paused); `0` = never (add to `environment`) |
+| `PANDORA_USER` | | Pandora account email (required) |
+| `PANDORA_PASSWORD` | | Pandora password (required) |
+| `PANDORA_STATION` | first station | Station for the very first start: the number at the end of its pandora.com URL. After that the radio remembers the last station played. |
+| `TZ` | `America/New_York` | Time zone for the schedule (handles daylight saving) |
+| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.1` |
 
-The station list and pianobar's state live in the `pianobar` volume, so they survive redeploys.
+Rarely needed (add to the compose file's `environment`): `ALSA_CARD` (default `0`; the Amp2's card number or name
+if it isn't card 0), `MIXER_CONTROL` (default `Digital`, the Amp2's volume control),
+`PANDORA_AUDIO_QUALITY` (`high`, `medium` or `low`).
+
+Everything else is in the app: the **Schedule** tab (times, days, holidays, whistle volume, auto-start, turning
+off after being left paused) and the **Announce** tab (quick phrases, chime, volume). It's saved in the `data`
+volume with the play history and pianobar's state, so it survives redeploys and image updates.
 
 ## Using it
 
-- **Web remote**: play/pause, skip, love/ban, volume (drives the amp), stations; the ☰ menu starts/stops
-  pianobar and has **Blow whistle**.
-- **Whistle by hand**: `docker exec patiobar whistle`. It runs one at a time and always puts the volume back, even if playback fails.
-- **Logs**: Portainer's container logs, or `docker logs -f patiobar`. They show the whistle schedule at
-  start and a line for every whistle.
+- **Install it on a phone**: open <http://radio/> and
+  - iPhone (Safari): Share → *Add to Home Screen*. It opens full screen like an app.
+  - Android (Chrome): ⋮ → *Add to Home screen*. Over plain HTTP this is a shortcut; for a real installed app the
+    remote needs HTTPS (see [HTTPS](#https)).
+- **Playing**: play/pause, skip, thumbs up/down, tired of it (not for a month), volume (drives the amp), why this
+  song, up next, bookmark, start a station from this song or artist, turn the radio on/off, blow the whistle.
+- **Stations**: tap to play; ⋮ for rename, delete, shuffle, and what the station is built from (add or remove
+  artists and songs, remove thumbs). Search at the top to create one, or browse Pandora's genre stations.
+- **History**: every song played, by day, with its thumbs and a link to Pandora.
+- **Schedule**: what runs when; changes take effect when you press *Save*.
+- **Announce**: type and press *Announce*, or tap a quick phrase.
+- **From a shell**: `docker exec patiobar whistle`, `docker exec patiobar announce "Customer at the front desk"`.
+- **API**: the app uses a small JSON API at `/api` (e.g. `POST /api/announce` with `{"text": "..."}`,
+  `POST /api/whistle`), so other systems on the shop network can trigger announcements.
+- **Logs**: Portainer's container logs, or `docker logs -f patiobar`: one line per scheduled action, station change
+  and error.
 - **Traefik dashboard**: <http://192.168.0.2:8080/> (no login; it's only reachable on the shop network).
+
+## HTTPS
+
+Not set up yet. Android only installs a real app (and Chrome only allows the offline cache) over HTTPS. Plan:
+a host name such as `radio.<your domain>` pointing at 192.168.0.2, and Traefik getting a Let's Encrypt
+certificate through a DNS challenge, which works without opening the Pi to the internet.
 
 ## Updating
 
@@ -111,26 +134,33 @@ Portainer: open the stack and **Pull and redeploy** (tick *Re-pull image*). Or o
 ## Development
 
 ```
-app/                 Patiobar fork: index.js (web server), patiobar.sh (pianobar control), eventcmd.sh, views/
-docker/entrypoint.sh writes the ALSA and pianobar config from the environment, schedules the whistle, starts node
-docker/whistle       the whistle
-sounds/whistle.wav   the whistle sound (any format ALSA's plug can convert)
+app/index.js         web server + API: runs pianobar, the schedule and announcements
+app/lib/             pandora.js (Pandora API for stations), pianobar.js (runs and parses pianobar),
+                     announcer.js, audio.js, scheduler.js, holidays.js, store.js
+app/public/          the web app (plain JavaScript, Bootstrap; PWA manifest + service worker)
+app/bin/             eventcmd.sh (pianobar events -> server), whistle, announce
+app/test/            unit tests: cd app && npm test
+docker/entrypoint.sh sets up ALSA (dmix, so announcements can play while pianobar holds the card) and libao
+dev/                 a fake Pandora for running everything without an account or sound card
+sounds/              whistle.wav, chime.wav
 ```
 
-How it fits together: node (`index.js`) serves the remote on port 3000 and starts and stops pianobar through
-`patiobar.sh`. Commands go to pianobar through the fifo `/run/patiobar/ctl`; pianobar reports each new song
-back through `eventcmd.sh`, which POSTs to the server. ALSA is set up with `dmix`, so the whistle can play
-while a paused pianobar still holds the card open.
+How it fits together: the server starts pianobar and talks to it over stdin/stdout (its messages are tagged
+with `format_msg_*` so they can be parsed); pianobar reports songs and changes through `eventcmd.sh`. Station
+management goes straight to Pandora's JSON API (`lib/pandora.js`); pianobar is restarted on the right station
+when its list goes stale. Speech is [Piper](https://github.com/rhasspy/piper) with the `en_US-lessac-medium`
+voice, baked into the image.
 
-Build and try it locally (no sound card needed to start it; audio fails without one):
+Try it on a PC with the fake Pandora (see [dev/README.md](dev/README.md)):
 
 ```sh
 docker build -t patiobar:dev .
-docker run --rm -p 3000:3000 -e PANDORA_USER=... -e PANDORA_PASSWORD=... patiobar:dev
+docker run --rm -p 3000:3000 -e FAKE_PANDORA=true patiobar:dev
 ```
 
 Release:
 
 1. Bump [VERSION](VERSION) (`YYYY.MM.N`) and add a section to [CHANGELOG.md](CHANGELOG.md).
 2. Commit, `git tag <version>`, push the branch and the tag.
-3. `./publish.sh` builds arm64, arm/v7 and amd64 and pushes `barrettefab/patiobar:<version>` and `:latest`.
+3. `./publish.sh` runs the unit tests, builds arm64, arm/v7 and amd64, and pushes `barrettefab/patiobar:<version>`
+   and `:latest`.

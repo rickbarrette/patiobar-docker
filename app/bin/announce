@@ -1,0 +1,6 @@
+#!/bin/sh
+# Speak an announcement now: docker exec patiobar announce "Customer at the front desk"
+[ -n "$1" ] || { echo "Usage: announce \"text to say\"" >&2; exit 2; }
+body=$(node -e 'console.log(JSON.stringify({text: process.argv[1]}))' "$*")
+curl -sf -m 300 -X POST -H 'Content-Type: application/json' --data "$body" "http://127.0.0.1:${PORT:-3000}/api/announce" > /dev/null \
+  && echo "Announced" || { echo "Announcement failed: see the container log" >&2; exit 1; }

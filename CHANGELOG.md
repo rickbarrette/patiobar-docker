@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026.11.1
+
+A new web remote that installs on a phone, with station management, a schedule you edit in the app, and spoken
+announcements.
+
+- **Stations**: create a station by searching for an artist, song or genre, from Pandora's genre list, or from
+  the song or artist playing now. Rename and delete stations, see and edit what each one is built from, remove
+  thumbs up/down, and choose which stations the shuffle (QuickMix) plays.
+- **Now playing**: song progress, "why this song?", up next, tired of this song, bookmark, and a link to the
+  song on Pandora.
+- **History**: every song played, grouped by day, with its thumbs.
+- **Schedule tab**: the whistle, music on/off and announcements at any times and days, skipping the holidays the
+  shop takes off (pick from the US list or add your own days). Shows what's coming up. Replaces the
+  `WHISTLE_*` and `AUTOSTART` environment variables.
+- **Announcements**: type a message and the Pi speaks it over the speakers (offline, with a chime first), or tap
+  a saved quick phrase. Also `docker exec patiobar announce "..."` and `POST /api/announce`.
+- **Phone app (PWA)**: add to home screen for a full-screen app with its own icon.
+- The radio remembers the last station played and restarts pianobar by itself if it stops unexpectedly.
+- Built on Debian (for the text-to-speech voice) with current Express and socket.io; the old AngularJS front end
+  is gone.
+- Settings and history live in a new `data` volume; the old `pianobar` volume is no longer used (it only held the
+  station list, which is now fetched from Pandora).
+
 ## 2026.11.0
 
 First containerized release, so the radio can be redeployed in minutes after an SD card failure.

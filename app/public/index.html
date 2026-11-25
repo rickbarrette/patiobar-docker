@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Patiobar</title>
+    <meta name="theme-color" content="#14324a">
+    <meta name="description" content="Shop radio remote">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/icons/favicon-32.png" sizes="32x32">
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Patiobar">
+    <link rel="stylesheet" href="/vendor/bootstrap.min.css">
+    <link rel="stylesheet" href="/vendor/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="topbar-title"><img src="/icons/icon.svg" alt="" width="26" height="26"> Patiobar</div>
+    <div id="status" class="topbar-status" aria-live="polite"></div>
+</header>
+
+<main id="view" class="container-sm"></main>
+
+<nav class="tabbar" aria-label="Sections">
+    <a href="#playing" data-tab="playing"><i class="bi bi-vinyl-fill"></i><span>Playing</span></a>
+    <a href="#stations" data-tab="stations"><i class="bi bi-broadcast"></i><span>Stations</span></a>
+    <a href="#history" data-tab="history"><i class="bi bi-clock-history"></i><span>History</span></a>
+    <a href="#schedule" data-tab="schedule"><i class="bi bi-calendar-week"></i><span>Schedule</span></a>
+    <a href="#announce" data-tab="announce"><i class="bi bi-megaphone-fill"></i><span>Announce</span></a>
+</nav>
+
+<dialog id="sheet" class="sheet"><div id="sheet-body"></div></dialog>
+<div id="toasts" class="toasts" aria-live="assertive"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

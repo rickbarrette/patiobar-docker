@@ -1,5 +1,6 @@
 # Portainer stack (or `docker compose up -d` with a .env file next to this one).
 # Set PANDORA_USER and PANDORA_PASSWORD in Portainer's stack environment variables; see .env.example.
+# Everything else (schedule, whistle, announcements) is set in the web remote.
 services:
   traefik:
     image: traefik:v3
@@ -28,12 +29,8 @@ services:
       PANDORA_PASSWORD: ${PANDORA_PASSWORD:?set PANDORA_PASSWORD}
       PANDORA_STATION: ${PANDORA_STATION:-}
       TZ: ${TZ:-America/New_York}
-      AUTOSTART: ${AUTOSTART:-true}
-      WHISTLE_ENABLED: ${WHISTLE_ENABLED:-true}
-      WHISTLE_SCHEDULE: ${WHISTLE_SCHEDULE:-0 9,12,17 * * 1-5;30 12 * * 1-5}
-      WHISTLE_VOLUME: ${WHISTLE_VOLUME:-90%}
     volumes:
-      - pianobar:/root/.config/pianobar
+      - data:/data
     labels:
       traefik.enable: "true"
       # Answers on any host name: http://radio/, http://192.168.0.2/
@@ -42,4 +39,4 @@ services:
       traefik.http.services.patiobar.loadbalancer.server.port: "3000"
 
 volumes:
-  pianobar:
+  data:

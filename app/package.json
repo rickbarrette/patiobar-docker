@@ -1,14 +1,18 @@
 {
   "name": "patiobar",
-  "version": "1.0.1",
-  "description": "A web frontend for pianobar, which is a CLI frontend for Pandora.",
-  "dependencies": {
-    "console-stamp": ">=0.2.6",
-    "express": "4.17.1",
-    "socket.io": "2.4.0",
-    "util": ">=0.11.0"
+  "private": true,
+  "description": "Shop radio: Pandora through pianobar with a web remote, schedule, whistle and announcements. Forked from topkecleon/Patiobar.",
+  "license": "MIT",
+  "main": "index.js",
+  "engines": {
+    "node": ">=22"
   },
-  "devDependancies": {
-    "nodemon": "*"
+  "scripts": {
+    "start": "node --openssl-legacy-provider index.js",
+    "test": "node --openssl-legacy-provider --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "socket.io": "^4.8.1"
   }
 }

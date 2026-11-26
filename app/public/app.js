@@ -152,9 +152,12 @@ async function act(button, fn, okMessage) {
 
 // ------------------------------------------------------------------ live updates
 
-const socket = io({transports: ['websocket', 'polling']});
+// Default transports: start with plain HTTP and upgrade to a WebSocket when it gets through, so the remote
+// also works behind proxies and port forwards that don't pass WebSockets
+const socket = io();
 socket.on('connect', () => { connected = true; renderStatus(); refreshAdmin(); });
 socket.on('disconnect', () => { connected = false; renderStatus(); });
+socket.on('connect_error', () => { connected = false; renderStatus(); });
 socket.on('state', (s) => {
     const first = !state;
     const songChanged = first || JSON.stringify(state.player.song) !== JSON.stringify(s.player.song);
@@ -182,7 +185,7 @@ socket.on('history', (items) => {
 function renderStatus() {
     const el = $('#status');
     if (!connected) {
-        el.innerHTML = '<span class="dot off"></span>Offline';
+        el.innerHTML = '<span class="dot off"></span>' + (state ? 'Offline' : 'Connecting...');
         return;
     }
     if (!state) return;
@@ -782,6 +785,7 @@ window.addEventListener('beforeunload', (e) => {
     if (local.schedule && local.schedule.dirty) e.preventDefault();
 });
 route();
+renderStatus();
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});

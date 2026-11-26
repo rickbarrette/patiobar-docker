@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.11.5
+
+- **The remote connects behind proxies and port forwards that don't pass WebSockets.** It used to sit on
+  "Connecting..." forever. It now starts with plain HTTP and upgrades when it can, and the top bar shows
+  "Connecting..." / "Offline" while it has no connection.
+- **No more crash when the Pandora account has no stations.** The radio says so ("create one on the Stations
+  tab") instead of pianobar aborting.
+- **A saved station that no longer exists is ignored** (deleted, or from another account) instead of being
+  handed to pianobar.
+- `docker-compose.test.yml` (a local test stack on port 3000) is git-ignored.
+
 ## 2026.11.4
 
 - **Admin password** (`ADMIN_PASSWORD`): locks the schedule and settings, announcements and the whistle, station

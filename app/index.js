@@ -180,7 +180,7 @@ pianobar.on('exit', ({unexpected, loginFailed}) => {
     }
     restarts.push(Date.now());
     setTimeout(() => {
-        if (!pianobar.state.running) startPlayer();
+        if (!pianobar.state.running) tryStart();
     }, 10000);
 });
 
@@ -195,11 +195,29 @@ async function refreshStations() {
     broadcast();
 }
 
+const NO_STATIONS = 'Your Pandora account has no stations yet. Create one on the Stations tab.';
+
 function startPlayer(stationId) {
-    const id = stationId || store.settings.player.lastStationId || config.defaultStation;
+    const loaded = !pandoraError; // if the list couldn't load, trust the ids we have
+    if (loaded && stations.length === 0) {
+        pianobar.update({error: NO_STATIONS}); // pianobar crashes with no stations
+        throw httpError(409, NO_STATIONS);
+    }
+    const ok = (id) => id && (!loaded || stations.some((s) => s.id === id));
+    // A saved station may have been deleted, or come from another account
+    const id = [stationId, store.settings.player.lastStationId, config.defaultStation].find(ok) || null;
     const station = stations.find((s) => s.id === id);
     pianobar.wantStation = station ? station.name : null;
     pianobar.start({user: config.user, password: config.password, quality: config.quality, stationId: id});
+}
+
+// For the schedule, auto-start and crash recovery: log instead of throwing
+function tryStart(stationId) {
+    try {
+        startPlayer(stationId);
+    } catch (err) {
+        log.warn('Not starting pianobar: ' + err.message);
+    }
 }
 
 async function restartPlayer(stationId) {
@@ -531,7 +549,7 @@ async function main() {
     server.listen(config.port, () => log.info('Patiobar ' + config.version + ' on port ' + config.port +
         (fake ? ' (fake Pandora)' : '') + (config.webhookToken ? ', webhook token set' : '') + (admin.required ? ', admin password set' : '') + ', time zone ' + Intl.DateTimeFormat().resolvedOptions().timeZone));
     await refreshStations();
-    if (store.settings.player.autostart) startPlayer();
+    if (store.settings.player.autostart) tryStart();
     scheduler.start();
 }
 

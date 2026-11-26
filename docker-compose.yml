@@ -10,7 +10,7 @@ services:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
       - --entrypoints.web.address=:80
-      # Dashboard at http://<pi>:8080 (no login; shop LAN only)
+      # Dashboard at http://<pi>:8080 (no login: don't forward 8080 from the internet)
       - --api.dashboard=true
       - --api.insecure=true
     ports:
@@ -37,7 +37,7 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.services.patiobar.loadbalancer.server.port: "3000"
-      # Answers on any host name: http://radio/, http://192.168.0.2/
+      # Answers on any host name: http://<host name>/, http://<pi-address>/
       traefik.http.routers.patiobar.rule: PathPrefix(`/`)
       traefik.http.routers.patiobar.entrypoints: web
 

@@ -16,14 +16,15 @@ whistle that marks the work day and spoken announcements over the speakers.
 - **Deployment**: one Docker image (`barrettefab/patiobar`), run as a Portainer stack with Traefik in front, so a
   dead SD card means: flash, set up the host, deploy the stack.
 
-Host: `ubuntu@radio`, 192.168.0.2 on the shop network. Web remote: <http://radio/> or <http://192.168.0.2/>, or over [HTTPS](#https) when that's set up.
+Web remote: `http://<pi-address>/` (or the Pi's host name), or over [HTTPS](#https) when that's set up. Below,
+`<pi-address>` is the Pi's fixed address on your network.
 
 ## Rebuilding the Pi
 
 ### 1. Flash and boot
 
-Flash Ubuntu Server (64-bit) for Raspberry Pi with Raspberry Pi Imager: host name `radio`, user `ubuntu`, SSH
-enabled. Give it 192.168.0.2 (DHCP reservation on the router, or a static address in netplan).
+Flash Ubuntu Server (64-bit) for Raspberry Pi with Raspberry Pi Imager: pick a host name (e.g. `radio`), user
+`ubuntu`, SSH enabled. Give it a fixed address (DHCP reservation on the router, or a static address in netplan).
 
 ### 2. Turn on the HiFiBerry Amp2
 
@@ -65,7 +66,7 @@ sudo docker run -d -p 9001:9001 --name portainer_agent --restart=always \
   portainer/agent:latest
 ```
 
-In Portainer: **Environments → Add environment → Docker Standalone → Agent**, address `192.168.0.2:9001`.
+In Portainer: **Environments → Add environment → Docker Standalone → Agent**, address `<pi-address>:9001`.
 
 ### 4. Deploy the stack
 
@@ -135,7 +136,8 @@ volume with the play history and pianobar's state, so it survives redeploys and 
   temperature, power, load, memory and SD card space, every version, the last 50 log lines, and the changelog.
 - **Logs**: Portainer's container logs, or `docker logs -f patiobar`: one line per scheduled action, station change
   and error.
-- **Traefik dashboard**: <http://192.168.0.2:8080/> (no login; it's only reachable on the shop network).
+- **Traefik dashboard**: `http://<pi-address>:8080/`. It has no login, so never forward port 8080 from the
+  internet.
 
 ## Admin password
 
@@ -214,7 +216,7 @@ automation:
         data: {message: "Good morning"}
 ```
 
-Quick test from any computer: `curl -H "Authorization: Bearer <token>" -d ON http://192.168.0.2/hook/music`.
+Quick test from any computer: `curl -H "Authorization: Bearer <token>" -d ON http://<pi-address>/hook/music`.
 
 ## HTTPS
 
@@ -223,9 +225,9 @@ authority signs a bare `radio` or `radio.lan`, so the remote lives at a real nam
 use `docker-compose.https.yml` as the stack's compose path instead of `docker-compose.yml`. It runs the same
 services, so keep the stack's name and the play history and settings carry over.
 
-1. At the DNS host, add a **public** A record: `radio.<your domain>` → `192.168.0.2`. It's a private address,
-   so it's useless from the internet, but every device on the shop network (and on a VPN that routes
-   192.168.0.0/24) resolves it with no router changes.
+1. At the DNS host, add a **public** A record: `radio.<your domain>` → the Pi's private address. It's useless
+   from the internet, but every device on your network (and on a VPN that routes to it) resolves it with no
+   router changes.
 2. Traefik gets a Let's Encrypt certificate through a **DNS challenge**: it proves you own the domain by writing a
    TXT record through the DNS host's API, so the Pi is never opened to the internet. It renews on its own, and
    the certificate is kept in the `letsencrypt` volume.

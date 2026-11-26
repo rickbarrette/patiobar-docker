@@ -9,14 +9,14 @@
 #   patiobar_auth: "Bearer the-token-here"
 #
 # No token set on the radio? Delete the two "headers:" lines from each item below.
-# Change 192.168.0.2 if the radio moves (or use its host name).
+# Replace 192.168.1.50 below with the radio's address (or its host name).
 
 # switch.shop_radio: on = playing, off = stopped or paused. Use it in automations, dashboards and voice.
 switch:
   - platform: rest
     name: Shop radio
     unique_id: patiobar_music
-    resource: http://192.168.0.2/hook/music
+    resource: http://192.168.1.50/hook/music
     headers:
       Authorization: !secret patiobar_auth
     # The radio takes ON / OFF and answers GET with ON / OFF, the switch's defaults: nothing else to set.
@@ -24,7 +24,7 @@ switch:
 
 # sensor.shop_radio: playing / paused / off, with the station and song as attributes
 rest:
-  - resource: http://192.168.0.2/hook/state
+  - resource: http://192.168.1.50/hook/state
     headers:
       Authorization: !secret patiobar_auth
     scan_interval: 30
@@ -37,31 +37,31 @@ rest:
 rest_command:
   # action: rest_command.shop_radio_station  data: {station: "Classic Rock"}  (name, part of a name, or id)
   shop_radio_station:
-    url: http://192.168.0.2/hook/station
+    url: http://192.168.1.50/hook/station
     method: post
     headers:
       Authorization: !secret patiobar_auth
     payload: "{{ station }}"
   # action: rest_command.shop_radio_volume  data: {volume: 60}
   shop_radio_volume:
-    url: http://192.168.0.2/hook/volume
+    url: http://192.168.1.50/hook/volume
     method: post
     headers:
       Authorization: !secret patiobar_auth
     payload: "{{ volume }}"
   shop_radio_next:
-    url: http://192.168.0.2/hook/next
+    url: http://192.168.1.50/hook/next
     method: post
     headers:
       Authorization: !secret patiobar_auth
   shop_whistle:
-    url: http://192.168.0.2/hook/whistle
+    url: http://192.168.1.50/hook/whistle
     method: post
     headers:
       Authorization: !secret patiobar_auth
   # action: rest_command.shop_announce  data: {message: "Truck is ready"}  (chime and volume are optional)
   shop_announce:
-    url: http://192.168.0.2/hook/announce
+    url: http://192.168.1.50/hook/announce
     method: post
     headers:
       Authorization: !secret patiobar_auth

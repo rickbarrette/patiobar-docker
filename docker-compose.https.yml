@@ -16,7 +16,7 @@ services:
       - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
       - --certificatesresolvers.le.acme.dnschallenge.provider=namedotcom
       - --certificatesresolvers.le.acme.dnschallenge.resolvers=1.1.1.1:53,8.8.8.8:53
-      # Dashboard at http://<pi>:8080 (no login; shop LAN only)
+      # Dashboard at http://<pi>:8080 (no login: don't forward 8080 from the internet)
       - --api.dashboard=true
       - --api.insecure=true
     environment:
@@ -52,12 +52,12 @@ services:
       traefik.http.routers.patiobar.rule: Host(`${RADIO_HOST:?set RADIO_HOST}`)
       traefik.http.routers.patiobar.entrypoints: websecure
       traefik.http.routers.patiobar.tls.certresolver: le
-      # Home Assistant and scripts keep using plain http://192.168.0.2/hook/... and /api/... (a redirect would
+      # Home Assistant and scripts keep using plain http://<pi-address>/hook/... and /api/... (a redirect would
       # turn their POSTs into GETs)
       traefik.http.routers.patiobar-hook.rule: PathPrefix(`/hook`) || PathPrefix(`/api`)
       traefik.http.routers.patiobar-hook.entrypoints: web
       traefik.http.routers.patiobar-hook.priority: "100"
-      # Everything else on http (http://radio/, http://192.168.0.2/) is sent to the HTTPS name
+      # Everything else on http (http://<host name>/, http://<pi-address>/) is sent to the HTTPS name
       traefik.http.routers.patiobar-http.rule: PathPrefix(`/`)
       traefik.http.routers.patiobar-http.entrypoints: web
       traefik.http.routers.patiobar-http.priority: "1"

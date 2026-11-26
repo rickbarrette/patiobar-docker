@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **New announcement voice**: `en_US-ljspeech-medium` replaces `en_US-lessac-medium`, whose training data is
+  licensed for research only. LJ Speech is public domain.
+- **New whistle sound**: an old factory chime whistle (three pipes in a low chord, with steam), synthesized from
+  scratch by `dev/make-whistle.py`, because the old recording's source and license were unknown.
+- **Health check is more tolerant** (10 s timeout, 5 failures in a row): a busy Pi, for example while it speaks
+  an announcement, could fail three quick checks, and Traefik then answered 404 until the container recovered.
+- **Published on GitHub** (github.com/rickbarrette/patiobar-docker) under the MIT license, with credits for the
+  projects it builds on in the README.
 - **HTTPS is optional**: `docker-compose.yml` is plain HTTP again and needs only the Pandora variables. HTTPS moved
   to `docker-compose.https.yml`: point the Portainer stack's compose path at it to keep HTTPS.
 

@@ -4,8 +4,8 @@ The shop radio: Pandora through a HiFiBerry Amp2 on a Raspberry Pi, run from a p
 whistle that marks the work day and spoken announcements over the speakers.
 
 - **Music**: [pianobar](https://github.com/PromyLOPh/pianobar) plays Pandora. The web remote started as a fork of
-  [Patiobar](https://github.com/topkecleon/Patiobar) (MIT, see [app/LICENSE](app/LICENSE)) and is now our own,
-  in [app/](app/).
+  [Patiobar](https://github.com/topkecleon/Patiobar) and has since been rewritten, in [app/](app/) (see
+  [Credits](#credits)).
 - **Stations**: create them (search an artist, song or genre, or from what's playing), rename, delete, edit what
   they're built from and their thumbs, and pick which go in the shuffle (QuickMix).
 - **Schedule**: the whistle (Mon–Fri 09:00, 12:00, 12:30, 17:00 Eastern by default), music on/off and
@@ -72,7 +72,7 @@ In Portainer: **Environments → Add environment → Docker Standalone → Agent
 
 In Portainer, on the radio environment: **Stacks → Add stack → Repository**:
 
-- Repository URL: `https://gitea.rickbarrette.org/ricky/patiobar`, reference `refs/heads/master`
+- Repository URL: `https://github.com/rickbarrette/patiobar-docker`, reference `refs/heads/master`
 - Compose path: `docker-compose.yml` (plain HTTP), or `docker-compose.https.yml` for [HTTPS](#https)
 - Environment variables: at least `PANDORA_USER` and `PANDORA_PASSWORD` (see below), plus the HTTPS ones if you
   use that file
@@ -260,13 +260,13 @@ app/bin/             eventcmd.sh (pianobar events -> server), whistle, announce
 app/test/            unit tests: cd app && npm test
 docker/entrypoint.sh sets up ALSA (dmix, so announcements can play while pianobar holds the card) and libao
 dev/                 a fake Pandora for running everything without an account or sound card
-sounds/              whistle.wav, chime.wav
+sounds/              whistle.wav (made by dev/make-whistle.py), chime.wav
 ```
 
 How it fits together: the server starts pianobar and talks to it over stdin/stdout (its messages are tagged
 with `format_msg_*` so they can be parsed); pianobar reports songs and changes through `eventcmd.sh`. Station
 management goes straight to Pandora's JSON API (`lib/pandora.js`); pianobar is restarted on the right station
-when its list goes stale. Speech is [Piper](https://github.com/rhasspy/piper) with the `en_US-lessac-medium`
+when its list goes stale. Speech is [Piper](https://github.com/rhasspy/piper) with the `en_US-ljspeech-medium`
 voice, baked into the image.
 
 Try it on a PC with the fake Pandora (see [dev/README.md](dev/README.md)):
@@ -282,3 +282,31 @@ Release:
 2. Commit, `git tag <version>`, push the branch and the tag.
 3. `./publish.sh` runs the unit tests, builds arm64, arm/v7 and amd64, and pushes `barrettefab/patiobar:<version>`
    and `:latest`.
+
+## Credits
+
+Patiobar is built on these projects; thank you to their authors.
+
+| Project | Used for | License |
+|---|---|---|
+| [Patiobar](https://github.com/topkecleon/Patiobar) by Kyle Johnson | Where the web remote in `app/` began | MIT ([app/LICENSE](app/LICENSE)) |
+| [pianobar](https://github.com/PromyLOPh/pianobar) by Lars-Dominik Braun and contributors | Plays Pandora (Debian package in the image) | MIT |
+| [Pandora JSON API documentation](https://6xq.net/pandora-apidoc/json/) from the pianobar project | How `app/lib/pandora.js` talks to Pandora for stations | |
+| [Piper](https://github.com/rhasspy/piper) by Michael Hansen | Offline text-to-speech (prebuilt release in the image) | MIT |
+| [espeak-ng](https://github.com/rhasspy/espeak-ng) (bundled with Piper) | Turns text into phonemes for Piper | GPL-3.0; source at the link |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) (bundled with Piper) | Runs the voice model | MIT |
+| [`en_US-ljspeech-medium` voice](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/medium), trained on the [LJ Speech dataset](https://keithito.com/LJ-Speech-Dataset/) by Keith Ito | The announcement voice | Public domain dataset |
+| [Express](https://expressjs.com/) and [Socket.IO](https://socket.io/) | Web server and live updates | MIT |
+| [Bootstrap](https://getbootstrap.com/) and [Bootstrap Icons](https://icons.getbootstrap.com/) | The web app's styling and icons (`app/public/vendor/`) | MIT |
+| [Traefik](https://traefik.io/traefik/) | Reverse proxy and HTTPS certificates in the stack | MIT |
+| [Debian](https://www.debian.org/) and [Node.js](https://nodejs.org/) | The image's base system and runtime | Various free licenses |
+
+The whistle and chime sounds were synthesized for this project ([dev/make-whistle.py](dev/make-whistle.py) makes
+the whistle).
+
+Patiobar is not affiliated with or endorsed by Pandora Media. It needs your own Pandora account, and it uses
+Pandora's unofficial API the way pianobar does, so a change on Pandora's side can break it.
+
+## License
+
+[MIT](LICENSE). The web remote's original Patiobar code keeps its own MIT notice in [app/LICENSE](app/LICENSE).

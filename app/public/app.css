@@ -23,6 +23,18 @@ body {
 .topbar-status { font-size: .8rem; color: #bcd; text-align: right; }
 .topbar-status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: #5c5; }
 .topbar-status .dot.off { background: #c55; }
+.topbar-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lock-btn { border: 0; background: transparent; color: #bcd; font-size: 1.1rem; padding: 4px 6px; border-radius: 8px; }
+.lock-btn:active { background: #1f3a50; }
+body.is-locked .lock-btn { color: var(--accent); }
+
+/* Admin-only controls get a small lock while locked; tapping still works and asks for the password */
+body.is-locked [data-admin] { position: relative; }
+body.is-locked [data-admin]::after {
+    content: "\f47a"; font-family: bootstrap-icons; position: absolute; top: 2px; right: 2px;
+    font-size: .6rem; line-height: 1; color: var(--accent); opacity: .9;
+}
+body.is-locked .chip[data-admin]::after, body.is-locked .btn[data-admin]::after { top: -4px; right: -4px; }
 
 .tabbar {
     position: fixed; inset: auto 0 0 0; z-index: 20;

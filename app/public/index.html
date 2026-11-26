@@ -21,7 +21,10 @@
 <body>
 <header class="topbar">
     <div class="topbar-title"><img src="/icons/icon.svg" alt="" width="26" height="26"> Patiobar</div>
-    <div id="status" class="topbar-status" aria-live="polite"></div>
+    <div class="topbar-right">
+        <div id="status" class="topbar-status" aria-live="polite"></div>
+        <button id="lock" class="lock-btn" data-act="lock" hidden></button>
+    </div>
 </header>
 
 <main id="view" class="container-sm"></main>
@@ -35,6 +38,7 @@
 </nav>
 
 <dialog id="sheet" class="sheet"><div id="sheet-body"></div></dialog>
+<dialog id="unlock" class="sheet"><div id="unlock-body"></div></dialog>
 <div id="toasts" class="toasts" aria-live="assertive"></div>
 
 <script src="/socket.io/socket.io.js"></script>

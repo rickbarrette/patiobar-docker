@@ -4,11 +4,12 @@ const assert = require('node:assert');
 const express = require('express');
 const {hooksRouter} = require('../lib/hooks');
 
-function fakeRadio(token = '') {
+function fakeRadio(token = '', noiseLocked = false) {
     const calls = [];
     const s = {running: false, paused: false, station: null, song: null, volume: 50, announcing: null};
     const deps = {
         token,
+        noiseLocked,
         state: () => s,
         musicOn: () => { calls.push('on'); s.running = true; s.paused = false; },
         musicOff: () => { calls.push('off'); s.running = false; },
@@ -120,4 +121,15 @@ test('token is required when set, in any of the three places', async () => {
         assert.strictEqual(await (await req('/hook/music?token=s3cret')).text(), 'OFF');
     });
     assert.deepStrictEqual(calls, ['on', 'off']);
+});
+
+test('with an admin password but no token, the whistle and announcements are refused', async () => {
+    const {app, calls} = fakeRadio('', true);
+    await withServer(app, async (req) => {
+        assert.strictEqual((await req('/hook/whistle', post(''))).status, 403);
+        assert.strictEqual((await req('/hook/announce', post('Hi'))).status, 403);
+        assert.strictEqual((await req('/hook/music', post('ON'))).status, 200);
+        await tick();
+    });
+    assert.deepStrictEqual(calls, ['on']);
 });

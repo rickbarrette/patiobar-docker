@@ -15,6 +15,7 @@ const {Scheduler, upcoming} = require('./lib/scheduler');
 const {Store} = require('./lib/store');
 const {holidaysFor} = require('./lib/holidays');
 const {hooksRouter} = require('./lib/hooks');
+const {Admin} = require('./lib/admin');
 
 const env = process.env;
 const stamp = () => new Date().toLocaleString('sv-SE').replace(' ', 'T');
@@ -34,6 +35,7 @@ const config = {
     defaultStation: env.PANDORA_STATION || null,
     whistleSound: env.WHISTLE_SOUND || path.join(__dirname, 'sounds/whistle.wav'),
     webhookToken: env.WEBHOOK_TOKEN || '',
+    adminPassword: env.ADMIN_PASSWORD || '',
     chimeSound: env.CHIME_SOUND || path.join(__dirname, 'sounds/chime.wav'),
     version: (() => {
         try {
@@ -49,6 +51,7 @@ if (!config.user || !config.password) {
 }
 
 const store = new Store(config.dataDir);
+const admin = new Admin({password: config.adminPassword, token: config.webhookToken, dataDir: config.dataDir, log});
 const pandora = new Pandora({
     username: config.user,
     password: config.password,
@@ -279,11 +282,30 @@ api.use(express.json({limit: '100kb'}));
 
 api.get('/state', (req, res) => res.json(snapshot()));
 
+// Admin password: these change settings, stations or the Pandora account, or make noise
+const locked = admin.middleware();
+const LOCKED_PLAYER = new Set(['love', 'ban', 'tired', 'bookmark-song', 'bookmark-artist']);
+
+api.get('/admin', (req, res) => res.json({required: admin.required, unlocked: admin.isUnlocked(req)}));
+
+api.post('/admin/login', (req, res) => {
+    const cookie = admin.login(req.body.password);
+    if (cookie) res.set('Set-Cookie', cookie);
+    log.info('Admin unlocked' + (req.get('user-agent') ? ' (' + req.get('user-agent').slice(0, 80) + ')' : ''));
+    res.json({required: admin.required, unlocked: true});
+});
+
+api.post('/admin/logout', (req, res) => {
+    res.set('Set-Cookie', admin.logoutCookie());
+    res.json({required: admin.required, unlocked: !admin.required});
+});
+
 api.post('/player/:action', async (req, res) => {
     const p = pianobar;
     const needRunning = () => {
         if (!p.state.running) throw httpError(409, 'The radio is off');
     };
+    if (LOCKED_PLAYER.has(req.params.action)) admin.assert(req);
     switch (req.params.action) {
         case 'start': if (!p.state.running) startPlayer(); break;
         case 'stop': await p.stop(); break;
@@ -332,7 +354,7 @@ api.post('/stations/:id/play', async (req, res) => {
     res.json({ok: true});
 });
 
-api.post('/stations', async (req, res) => {
+api.post('/stations', locked, async (req, res) => {
     const {musicToken, fromCurrent} = req.body;
     if (fromCurrent) {
         if (!pianobar.state.song) throw httpError(409, 'Nothing is playing');
@@ -352,7 +374,7 @@ function stationById(id) {
     return s;
 }
 
-api.patch('/stations/:id', async (req, res) => {
+api.patch('/stations/:id', locked, async (req, res) => {
     const s = stationById(req.params.id);
     const name = String(req.body.name || '').trim();
     if (!name) throw httpError(400, 'Name is required');
@@ -361,7 +383,7 @@ api.patch('/stations/:id', async (req, res) => {
     res.json({ok: true});
 });
 
-api.delete('/stations/:id', async (req, res) => {
+api.delete('/stations/:id', locked, async (req, res) => {
     const s = stationById(req.params.id);
     await pandora.deleteStation(s.token);
     if (store.settings.player.lastStationId === s.id) store.updatePlayer({lastStationId: null});
@@ -373,24 +395,24 @@ api.get('/stations/:id/details', async (req, res) => {
     res.json(await pandora.stationDetails(stationById(req.params.id).token));
 });
 
-api.post('/stations/:id/seeds', async (req, res) => {
+api.post('/stations/:id/seeds', locked, async (req, res) => {
     const s = stationById(req.params.id);
     if (!req.body.musicToken) throw httpError(400, 'musicToken is required');
     await pandora.addMusic(s.token, String(req.body.musicToken));
     res.json(await pandora.stationDetails(s.token));
 });
 
-api.delete('/seeds/:id', async (req, res) => {
+api.delete('/seeds/:id', locked, async (req, res) => {
     await pandora.deleteSeed(req.params.id);
     res.json({ok: true});
 });
 
-api.delete('/feedback/:id', async (req, res) => {
+api.delete('/feedback/:id', locked, async (req, res) => {
     await pandora.deleteFeedback(req.params.id);
     res.json({ok: true});
 });
 
-api.put('/quickmix', async (req, res) => {
+api.put('/quickmix', locked, async (req, res) => {
     const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String) : null;
     if (!ids) throw httpError(400, 'ids must be a list');
     await pandora.setQuickMix(ids);
@@ -419,7 +441,7 @@ api.get('/settings', (req, res) => {
     });
 });
 
-api.put('/settings', (req, res) => {
+api.put('/settings', locked, (req, res) => {
     try {
         store.saveSettings(req.body);
     } catch (err) {
@@ -428,12 +450,12 @@ api.put('/settings', (req, res) => {
     res.json({settings: store.settings, upcoming: upcoming(store.settings, new Date(), 8)});
 });
 
-api.post('/whistle', async (req, res) => {
+api.post('/whistle', locked, async (req, res) => {
     await whistle();
     res.json({ok: true});
 });
 
-api.post('/announce', async (req, res) => {
+api.post('/announce', locked, async (req, res) => {
     const text = String(req.body.text || '').trim();
     if (!text) throw httpError(400, 'Type something to announce');
     if (text.length > 500) throw httpError(400, 'Keep it under 500 characters');
@@ -446,7 +468,7 @@ api.use((req, res) => res.status(404).json({error: 'Not found'}));
 api.use((err, req, res, next) => {
     const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
     if (status >= 500) log.error(req.method + ' ' + req.originalUrl + ': ' + err.message);
-    res.status(status).json({error: err.message});
+    res.status(status).json({error: err.message, ...(err.locked ? {locked: true} : {})});
 });
 
 app.use('/api', api);
@@ -454,6 +476,8 @@ app.use('/api', api);
 // Webhooks for Home Assistant (see lib/hooks.js)
 app.use('/hook', hooksRouter({
     token: config.webhookToken,
+    // With an admin password but no token, anyone could whistle or announce through /hook
+    noiseLocked: admin.required && !config.webhookToken,
     state: () => ({...pianobar.state, station: currentStation(), volume, announcing: announcer.current}),
     musicOn,
     musicOff: () => pianobar.stop(),
@@ -505,7 +529,7 @@ async function main() {
         log.warn('Sound card: ' + err.message);
     }
     server.listen(config.port, () => log.info('Patiobar ' + config.version + ' on port ' + config.port +
-        (fake ? ' (fake Pandora)' : '') + (config.webhookToken ? ', webhook token set' : '') + ', time zone ' + Intl.DateTimeFormat().resolvedOptions().timeZone));
+        (fake ? ' (fake Pandora)' : '') + (config.webhookToken ? ', webhook token set' : '') + (admin.required ? ', admin password set' : '') + ', time zone ' + Intl.DateTimeFormat().resolvedOptions().timeZone));
     await refreshStations();
     if (store.settings.player.autostart) startPlayer();
     scheduler.start();

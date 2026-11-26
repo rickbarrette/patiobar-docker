@@ -90,8 +90,9 @@ The stack's environment variables (Portainer, or `.env`) hold only what the app 
 | `PANDORA_PASSWORD` | | Pandora password (required) |
 | `PANDORA_STATION` | first station | Station for the very first start: the number at the end of its pandora.com URL. After that the radio remembers the last station played. |
 | `TZ` | `America/New_York` | Time zone for the schedule (handles daylight saving) |
+| `ADMIN_PASSWORD` | none | Locks settings, announcements, stations and thumbs behind a password ([Admin password](#admin-password)). Blank = nothing locked. |
 | `WEBHOOK_TOKEN` | none | Secret that [Home Assistant](#home-assistant) must send to `/hook`. Blank = no check. |
-| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.3` |
+| `PATIOBAR_TAG` | `latest` | Image version to run, e.g. `2026.11.4` |
 
 Rarely needed (add to the compose file's `environment`): `ALSA_CARD` (default `0`; the Amp2's card number or name
 if it isn't card 0), `MIXER_CONTROL` (default `Digital`, the Amp2's volume control),
@@ -121,6 +122,34 @@ volume with the play history and pianobar's state, so it survives redeploys and 
   and error.
 - **Traefik dashboard**: <http://192.168.0.2:8080/> (no login; it's only reachable on the shop network).
 
+## Admin password
+
+Set `ADMIN_PASSWORD` in the stack to stop everyone else from changing things. Anyone can still:
+- play, pause and skip
+- turn the radio on or off
+- switch between existing stations
+- change the volume
+- see the history and the schedule
+
+These need the password:
+- the schedule and settings
+- announcements and the whistle
+- creating, renaming and deleting stations, and editing what they're built from
+- shuffle (QuickMix)
+- thumbs up/down, "tired of this song" and bookmarks (these change your Pandora account)
+
+Locked controls show a small 🔒. Tapping one asks for the password once, and then that phone stays unlocked for
+a year. Use the lock icon in the top bar to lock it again, for example on a phone you're lending out. Changing
+`ADMIN_PASSWORD` and redeploying locks every phone. After 5 wrong tries the app makes you wait 30 seconds
+before it accepts another.
+
+The schedule and `docker exec patiobar whistle` / `announce` aren't affected. Home Assistant isn't either: the
+music hooks stay open, and the whistle and announce hooks need `WEBHOOK_TOKEN` once an admin password is set.
+Other systems calling `/api` (e.g. announcing from Redmine) send `Authorization: Bearer <WEBHOOK_TOKEN>`.
+
+Over plain HTTP the password crosses the shop Wi-Fi unencrypted. That's enough to keep coworkers from fiddling,
+but it isn't real security until [HTTPS](#https) is set up.
+
 ## Home Assistant
 
 The radio has webhooks under `/hook` for Home Assistant (or anything that can send an HTTP request):
@@ -143,7 +172,8 @@ is logged as `Hook: <name>`.
 
 **Token**: set `WEBHOOK_TOKEN` in the stack (any long random string, e.g. `openssl rand -hex 24`) and send it as
 `Authorization: Bearer <token>` (or an `X-Patiobar-Token` header, or `?token=`). Without it, anyone on the shop
-network can control the radio, which is also true of the web remote and `/api`.
+network can control the radio. With an [admin password](#admin-password) set, the whistle and announce hooks
+only work with a token.
 
 **Setup**: copy [homeassistant/patiobar.yaml](homeassistant/patiobar.yaml) into Home Assistant's `packages`
 folder (the file says how) and restart Home Assistant. You get:

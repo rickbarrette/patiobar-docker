@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026.11.4
+
+- **Admin password** (`ADMIN_PASSWORD`): locks the schedule and settings, announcements and the whistle, station
+  editing, shuffle, and thumbs, tired and bookmarks. Play, pause, skip, on/off, switching stations and volume
+  stay open. Tapping a locked control asks for the password once, and then that phone stays unlocked for a year
+  (the lock icon in the top bar locks it again). Changing the password logs every phone out. The schedule, the
+  container's own `whistle`/`announce` commands and Home Assistant are unaffected. With a password set, the
+  whistle and announce webhooks need `WEBHOOK_TOKEN`, which also unlocks `/api` for other systems.
+
 ## 2026.11.3
 
 - **Home Assistant webhooks** under `/hook`: music on/off/toggle (in the plain `ON`/`OFF` form a RESTful switch

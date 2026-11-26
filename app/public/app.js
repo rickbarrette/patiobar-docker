@@ -18,6 +18,7 @@ const ACTIONS = {
 let state = null;
 let time = null;
 let connected = false;
+let admin = {required: false, unlocked: true};
 let view = 'playing';
 const local = {
     search: null,       // {q, results, busy}
@@ -29,7 +30,7 @@ const local = {
 
 // ------------------------------------------------------------------ api
 
-async function api(method, path, body) {
+async function api(method, path, body, retried) {
     const res = await fetch('/api' + path, {
         method,
         headers: body !== undefined ? {'Content-Type': 'application/json'} : {},
@@ -39,8 +40,91 @@ async function api(method, path, body) {
     try {
         data = await res.json();
     } catch (e) { /* empty */ }
+    // Locked: ask for the admin password, then try once more
+    if (res.status === 401 && data && data.locked && !retried) {
+        setAdmin({required: true, unlocked: false});
+        if (await unlock()) return api(method, path, body, true);
+        const err = new Error('Locked');
+        err.quiet = true;
+        throw err;
+    }
     if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
     return data;
+}
+
+// ------------------------------------------------------------------ admin password
+
+const isLocked = () => admin.required && !admin.unlocked;
+
+function setAdmin(a) {
+    const changed = a.required !== admin.required || a.unlocked !== admin.unlocked;
+    admin = a;
+    document.body.classList.toggle('is-locked', isLocked());
+    const btn = $('#lock');
+    btn.hidden = !admin.required;
+    btn.innerHTML = `<i class="bi bi-${isLocked() ? 'lock-fill' : 'unlock-fill'}"></i>`;
+    btn.setAttribute('aria-label', isLocked() ? 'Unlock admin controls' : 'Lock admin controls');
+    if (changed && state) render();
+}
+
+function refreshAdmin() {
+    fetch('/api/admin').then((r) => r.json()).then(setAdmin).catch(() => {});
+}
+
+let unlocking = null;
+// Shows the password prompt; resolves true once unlocked, false if closed
+function unlock() {
+    if (unlocking) return unlocking;
+    const d = $('#unlock');
+    $('#unlock-body').innerHTML = `<div class="sheet-head"><h3><i class="bi bi-lock-fill me-1"></i> Admin password</h3>
+        <button class="btn btn-sm btn-outline-light" data-act="unlock-close" aria-label="Close"><i class="bi bi-x-lg"></i></button></div>
+        <form class="sheet-content" data-form="unlock">
+            <p class="small mb-2" style="color:#9fb3c4">Settings, announcements, stations and thumbs are locked. Unlocking keeps this phone unlocked until you lock it again.</p>
+            <input type="password" class="form-control mb-2" name="password" autocomplete="current-password" placeholder="Password" required>
+            <div class="small mb-2 text-danger" id="unlock-err"></div>
+            <div class="d-grid"><button class="btn btn-accent">Unlock</button></div>
+        </form>`;
+    unlocking = new Promise((resolve) => {
+        const done = (ok) => {
+            d.removeEventListener('close', onClose);
+            unlocking = null;
+            resolve(ok);
+        };
+        const onClose = () => done(isLocked() === false);
+        d.addEventListener('close', onClose);
+    });
+    d.showModal();
+    setTimeout(() => d.querySelector('input').focus(), 50);
+    return unlocking;
+}
+
+async function submitUnlock(form) {
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+        const res = await fetch('/api/admin/login', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({password: new FormData(form).get('password')})
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            $('#unlock-err').textContent = data.error || 'Could not unlock';
+            form.querySelector('input').select();
+            return;
+        }
+        setAdmin(data);
+        toast('Unlocked');
+        $('#unlock').close();
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function lockAgain() {
+    const res = await fetch('/api/admin/logout', {method: 'POST'});
+    setAdmin(await res.json());
+    toast('Locked');
 }
 
 function toast(message, isError = false) {
@@ -59,7 +143,7 @@ async function act(button, fn, okMessage) {
         if (okMessage) toast(okMessage);
         return result;
     } catch (err) {
-        toast(err.message, true);
+        if (!err.quiet) toast(err.message, true);
         return undefined;
     } finally {
         if (button) button.disabled = false;
@@ -69,7 +153,7 @@ async function act(button, fn, okMessage) {
 // ------------------------------------------------------------------ live updates
 
 const socket = io({transports: ['websocket', 'polling']});
-socket.on('connect', () => { connected = true; renderStatus(); });
+socket.on('connect', () => { connected = true; renderStatus(); refreshAdmin(); });
 socket.on('disconnect', () => { connected = false; renderStatus(); });
 socket.on('state', (s) => {
     const first = !state;
@@ -141,6 +225,12 @@ function banners() {
     return html;
 }
 
+function lockBanner(text) {
+    if (!isLocked()) return '';
+    return `<div class="banner info"><i class="bi bi-lock-fill"></i><div class="flex-grow-1">${esc(text)}</div>
+        <button class="btn btn-sm btn-accent" data-act="unlock">Unlock</button></div>`;
+}
+
 function fmt(seconds) {
     if (!Number.isFinite(seconds)) return '--:--';
     const s = Math.max(0, Math.floor(seconds));
@@ -175,11 +265,11 @@ function viewPlaying() {
         <div class="times"><span id="t-el">0:00</span><span id="t-tot">0:00</span></div>
     </div>
     <div class="controls">
-        <button class="ctl" data-act="player" data-arg="ban" ${dis} aria-label="Never play this"><i class="bi bi-hand-thumbs-down-fill"></i></button>
-        <button class="ctl" data-act="player" data-arg="tired" ${dis} aria-label="Tired of this song"><i class="bi bi-moon-stars"></i></button>
+        <button class="ctl" data-act="player" data-arg="ban" data-admin ${dis} aria-label="Never play this"><i class="bi bi-hand-thumbs-down-fill"></i></button>
+        <button class="ctl" data-act="player" data-arg="tired" data-admin ${dis} aria-label="Tired of this song"><i class="bi bi-moon-stars"></i></button>
         <button class="ctl big" data-act="player" data-arg="toggle" aria-label="${on && !p.paused ? 'Pause' : 'Play'}"><i class="bi bi-${on && !p.paused && !p.starting ? 'pause-fill' : 'play-fill'}"></i></button>
         <button class="ctl" data-act="player" data-arg="next" ${on ? '' : 'disabled'} aria-label="Skip"><i class="bi bi-skip-forward-fill"></i></button>
-        <button class="ctl ${rating === 1 ? 'loved' : ''}" data-act="player" data-arg="love" ${dis} aria-label="Love"><i class="bi bi-hand-thumbs-up-fill"></i></button>
+        <button class="ctl ${rating === 1 ? 'loved' : ''}" data-act="player" data-arg="love" data-admin ${dis} aria-label="Love"><i class="bi bi-hand-thumbs-up-fill"></i></button>
     </div>
     <div class="volume">
         <i class="bi bi-volume-down-fill"></i>
@@ -190,9 +280,9 @@ function viewPlaying() {
     <div class="chips">
         <button class="chip" data-act="explain" ${dis}><i class="bi bi-question-circle"></i>Why this song?</button>
         <button class="chip" data-act="upcoming" ${on ? '' : 'disabled'}><i class="bi bi-list-ol"></i>Up next</button>
-        <button class="chip" data-act="create-from" data-arg="song" ${dis}><i class="bi bi-plus-lg"></i>Station from song</button>
-        <button class="chip" data-act="create-from" data-arg="artist" ${dis}><i class="bi bi-plus-lg"></i>Station from artist</button>
-        <button class="chip" data-act="player" data-arg="bookmark-song" ${dis}><i class="bi bi-bookmark"></i>Bookmark</button>
+        <button class="chip" data-act="create-from" data-arg="song" data-admin ${dis}><i class="bi bi-plus-lg"></i>Station from song</button>
+        <button class="chip" data-act="create-from" data-arg="artist" data-admin ${dis}><i class="bi bi-plus-lg"></i>Station from artist</button>
+        <button class="chip" data-act="player" data-arg="bookmark-song" data-admin ${dis}><i class="bi bi-bookmark"></i>Bookmark</button>
         ${song && song.detailUrl ? `<a class="chip text-decoration-none" href="${esc(song.detailUrl)}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i>On Pandora</a>` : ''}
     </div>
     ${local.explain ? `<div class="banner info mt-3"><i class="bi bi-stars"></i><div>${esc(local.explain)}</div></div>` : ''}
@@ -201,7 +291,7 @@ function viewPlaying() {
     <h2 class="section">Radio</h2>
     <div class="chips">
         <button class="chip" data-act="player" data-arg="${on ? 'stop' : 'start'}"><i class="bi bi-power"></i>${on ? 'Turn off' : 'Turn on'}</button>
-        <button class="chip" data-act="whistle"><i class="bi bi-bell"></i>Blow whistle</button>
+        <button class="chip" data-act="whistle" data-admin><i class="bi bi-bell"></i>Blow whistle</button>
     </div>
     <p class="text-center mt-4 small" style="color:#5d7589">Patiobar ${esc(state.version)}</p>`;
 }
@@ -224,7 +314,7 @@ function viewStations() {
         const r = s.results;
         const group = (title, items, line) => items.length ? `<h2 class="section">${title}</h2><div class="list">${items.map(line).join('')}</div>` : '';
         const row = (token, name, meta) => `<div class="row-item"><div class="grow"><div class="name">${esc(name)}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ''}</div>
-            <button class="btn btn-sm btn-accent" data-act="create" data-arg="${esc(token)}" data-name="${esc(name)}">Create</button></div>`;
+            <button class="btn btn-sm btn-accent" data-act="create" data-admin data-arg="${esc(token)}" data-name="${esc(name)}">Create</button></div>`;
         results = group('Artists', r.artists.slice(0, 8), (a) => row(a.token, a.name, ''))
             + group('Songs', r.songs.slice(0, 8), (x) => row(x.token, x.name, x.artist))
             + group('Genre stations', r.genres.slice(0, 8), (g) => row(g.token, g.name, 'Genre'));
@@ -301,6 +391,7 @@ function viewSchedule() {
     const today = new Date().toISOString().slice(0, 10);
     const nextHolidays = holidays.filter((h) => h.date >= today).slice(0, 14);
     return `
+    ${lockBanner('Changing the schedule needs the admin password.')}
     ${local.schedule.dirty ? `<div class="banner live"><i class="bi bi-pencil"></i><div class="flex-grow-1">Unsaved changes</div>
         <button class="btn btn-sm btn-accent" data-act="schedule-save">Save</button>
         <button class="btn btn-sm btn-outline-light" data-act="schedule-revert">Undo</button></div>` : ''}
@@ -329,7 +420,7 @@ function viewSchedule() {
         </div>`).join('')}
     </div>
     <div class="chips mt-2"><button class="chip" data-act="sched-add"><i class="bi bi-plus-lg"></i>Add</button>
-        <button class="chip" data-act="whistle"><i class="bi bi-bell"></i>Test whistle</button></div>
+        <button class="chip" data-act="whistle" data-admin><i class="bi bi-bell"></i>Test whistle</button></div>
 
     <h2 class="section">Whistle volume</h2>
     <div class="volume"><i class="bi bi-bell"></i><input type="range" min="0" max="100" value="${settings.whistle.volume}" data-setting="whistle.volume"><span class="pct">${settings.whistle.volume}%</span></div>
@@ -362,6 +453,7 @@ function viewAnnounce() {
     if (!a) loadSchedule();
     const presets = a ? a.presets : [];
     return `${banners()}
+    ${lockBanner('Announcements need the admin password.')}
     ${state.canSpeak ? '' : '<div class="banner err"><i class="bi bi-exclamation-triangle-fill"></i><div>Text-to-speech is not installed in this image.</div></div>'}
     <form data-form="announce">
         <textarea class="form-control" name="text" rows="3" maxlength="500" placeholder="Type what to say over the speakers" required></textarea>
@@ -380,7 +472,7 @@ function viewAnnounce() {
     ${a ? `<h2 class="section">Announcement volume</h2>
     <div class="volume"><i class="bi bi-megaphone"></i><input type="range" min="0" max="100" value="${a.volume}" data-setting="announce.volume" data-autosave="1"><span class="pct">${a.volume}%</span></div>` : ''}
     <h2 class="section">Whistle</h2>
-    <div class="chips"><button class="chip" data-act="whistle"><i class="bi bi-bell"></i>Blow whistle now</button></div>
+    <div class="chips"><button class="chip" data-act="whistle" data-admin><i class="bi bi-bell"></i>Blow whistle now</button></div>
     <p class="small mt-3" style="color:#5d7589">The music pauses while announcements play and resumes after.</p>`;
 }
 
@@ -400,6 +492,9 @@ function closeSheet() {
 $('#sheet').addEventListener('click', (e) => {
     if (e.target.id === 'sheet') closeSheet(); // backdrop
 });
+$('#unlock').addEventListener('click', (e) => {
+    if (e.target.id === 'unlock') $('#unlock').close();
+});
 
 async function stationSheet(id) {
     const st = state.stations.find((s) => s.id === id);
@@ -415,20 +510,20 @@ function renderStationSheet(st, details) {
     const thumbs = (items, up) => items.length ? items.map((f) => `
         <div class="row-item"><i class="bi bi-hand-thumbs-${up ? 'up' : 'down'}-fill ${up ? 'text-success' : 'text-danger'}"></i>
             <div class="grow"><div class="name">${esc(f.name)}</div><div class="meta">${esc(f.artist)}</div></div>
-            <button class="icon" data-act="feedback-delete" data-arg="${esc(f.id)}" data-station="${esc(st.id)}" aria-label="Remove thumb"><i class="bi bi-x-lg"></i></button></div>`).join('')
+            <button class="icon" data-act="feedback-delete" data-admin data-arg="${esc(f.id)}" data-station="${esc(st.id)}" aria-label="Remove thumb"><i class="bi bi-x-lg"></i></button></div>`).join('')
         : '<div class="empty">None</div>';
     openSheet(st.name, `
     <div class="d-flex gap-2 flex-wrap">
         <button class="btn btn-accent" data-act="play-station" data-arg="${esc(st.id)}"><i class="bi bi-play-fill"></i> Play</button>
-        ${st.allowRename ? `<button class="btn btn-outline-light" data-act="station-rename" data-arg="${esc(st.id)}"><i class="bi bi-pencil"></i> Rename</button>` : ''}
-        ${st.allowDelete ? `<button class="btn btn-outline-danger" data-act="station-delete" data-arg="${esc(st.id)}"><i class="bi bi-trash"></i> Delete</button>` : ''}
+        ${st.allowRename ? `<button class="btn btn-outline-light" data-act="station-rename" data-admin data-arg="${esc(st.id)}"><i class="bi bi-pencil"></i> Rename</button>` : ''}
+        ${st.allowDelete ? `<button class="btn btn-outline-danger" data-act="station-delete" data-admin data-arg="${esc(st.id)}"><i class="bi bi-trash"></i> Delete</button>` : ''}
     </div>
     <label class="d-flex align-items-center gap-2 mt-3"><input type="checkbox" class="form-check-input m-0" data-quickmix="${esc(st.id)}" ${st.inQuickMix ? 'checked' : ''}> Include in shuffle (QuickMix)</label>
     <h2 class="section">Built from</h2>
     <div class="list">${d.seeds.map((s) => `
         <div class="row-item"><i class="bi bi-${seedIcon[s.kind] || 'music-note'}"></i>
             <div class="grow"><div class="name">${esc(s.name)}</div>${s.artist ? `<div class="meta">${esc(s.artist)}</div>` : ''}</div>
-            ${d.seeds.length > 1 ? `<button class="icon" data-act="seed-delete" data-arg="${esc(s.id)}" data-station="${esc(st.id)}" aria-label="Remove"><i class="bi bi-x-lg"></i></button>` : ''}</div>`).join('') || '<div class="empty">None</div>'}
+            ${d.seeds.length > 1 ? `<button class="icon" data-act="seed-delete" data-admin data-arg="${esc(s.id)}" data-station="${esc(st.id)}" aria-label="Remove"><i class="bi bi-x-lg"></i></button>` : ''}</div>`).join('') || '<div class="empty">None</div>'}
     </div>
     ${st.allowAddMusic ? `<form class="d-flex gap-2 mt-2" data-form="seed-search" data-station="${esc(st.id)}">
         <input type="search" class="form-control" name="q" placeholder="Add an artist or song" required autocomplete="off"><button class="btn btn-outline-light"><i class="bi bi-search"></i></button></form>
@@ -444,7 +539,7 @@ async function genresSheet() {
     openSheet('Genre stations', genres.map((c) => `
         <details class="mb-2"><summary class="py-2 fw-semibold">${esc(c.name)} <span class="meta">(${c.stations.length})</span></summary>
         <div class="list">${c.stations.map((g) => `<div class="row-item"><div class="grow"><div class="name">${esc(g.name)}</div></div>
-            <button class="btn btn-sm btn-accent" data-act="create" data-arg="${esc(g.token)}" data-name="${esc(g.name)}">Create</button></div>`).join('')}</div></details>`).join(''));
+            <button class="btn btn-sm btn-accent" data-act="create" data-admin data-arg="${esc(g.token)}" data-name="${esc(g.name)}">Create</button></div>`).join('')}</div></details>`).join(''));
 }
 
 // ------------------------------------------------------------------ settings editing
@@ -473,6 +568,9 @@ function setPath(obj, path, value) {
 // ------------------------------------------------------------------ events
 
 const handlers = {
+    'unlock': () => unlock(),
+    'unlock-close': () => $('#unlock').close(),
+    'lock': () => (isLocked() ? unlock() : lockAgain()),
     'player': (b, arg) => act(b, () => api('POST', '/player/' + arg), arg === 'bookmark-song' ? 'Bookmarked' : null),
     'whistle': (b) => act(b, () => api('POST', '/whistle')),
     'explain': async (b) => {
@@ -577,6 +675,9 @@ document.addEventListener('submit', async (e) => {
     const data = new FormData(form);
     const button = form.querySelector('button');
     switch (form.dataset.form) {
+        case 'unlock':
+            await submitUnlock(form);
+            break;
         case 'search': {
             const q = String(data.get('q')).trim();
             if (!q) return;
@@ -596,7 +697,7 @@ document.addEventListener('submit', async (e) => {
             const items = r.artists.slice(0, 5).map((a) => ({token: a.token, name: a.name, meta: 'Artist'}))
                 .concat(r.songs.slice(0, 5).map((s) => ({token: s.token, name: s.name, meta: s.artist})));
             $('#seed-results').innerHTML = '<div class="list mt-2">' + (items.map((it) => `<div class="row-item"><div class="grow"><div class="name">${esc(it.name)}</div><div class="meta">${esc(it.meta)}</div></div>
-                <button class="btn btn-sm btn-accent" data-act="add-seed" data-arg="${esc(it.token)}" data-name="${esc(it.name)}" data-station="${esc(id)}">Add</button></div>`).join('') || '<div class="empty">No matches</div>') + '</div>';
+                <button class="btn btn-sm btn-accent" data-act="add-seed" data-admin data-arg="${esc(it.token)}" data-name="${esc(it.name)}" data-station="${esc(id)}">Add</button></div>`).join('') || '<div class="empty">No matches</div>') + '</div>';
             break;
         }
         case 'announce': {
@@ -632,7 +733,8 @@ document.addEventListener('change', (e) => {
     }
     if (t.dataset.quickmix) {
         const ids = state.stations.filter((s) => !s.isQuickMix && (s.id === t.dataset.quickmix ? t.checked : s.inQuickMix)).map((s) => s.id);
-        act(t, () => api('PUT', '/quickmix', {ids}), t.checked ? 'Added to shuffle' : 'Removed from shuffle');
+        act(t, () => api('PUT', '/quickmix', {ids}), t.checked ? 'Added to shuffle' : 'Removed from shuffle')
+            .then((ok) => { if (ok === undefined) t.checked = !t.checked; });
         return;
     }
     if (!local.schedule) return;

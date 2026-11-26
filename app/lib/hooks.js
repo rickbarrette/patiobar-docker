@@ -68,6 +68,7 @@ const bool = (v) => (v === undefined ? undefined : !/^(false|0|no|off)$/i.test(S
 /**
  * deps: {
  *   token,                     // shared secret, or empty for no check
+ *   noiseLocked,               // true: refuse whistle/announce (admin password set, no token)
  *   state(),                   // {running, paused, starting, station, song, volume, announcing}
  *   musicOn(station?), musicOff(), pause(), resume(), next(),
  *   setVolume(n), playStation(nameOrId), whistle(), announce(text, {chime, volume}), log
@@ -160,6 +161,9 @@ function hooksRouter(deps) {
     router.post('/:action', async (req, res) => {
         const action = actions[req.params.action];
         if (!action) throw hookError(404, 'Unknown hook: ' + req.params.action);
+        if (deps.noiseLocked && (req.params.action === 'whistle' || req.params.action === 'announce')) {
+            throw hookError(403, 'Set WEBHOOK_TOKEN to use this hook: the admin password locks it otherwise');
+        }
         const input = inputOf(req);
         log.info('Hook: ' + req.params.action + (req.ip ? ' from ' + req.ip : ''));
         const extra = await action(input);

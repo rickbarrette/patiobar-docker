@@ -100,7 +100,7 @@ Rarely needed (add to the compose file's `environment`): `ALSA_CARD` (default `0
 if it isn't card 0), `MIXER_CONTROL` (default `Digital`, the Amp2's volume control),
 `PANDORA_AUDIO_QUALITY` (`high`, `medium` or `low`: only the starting value, after that it's set in the app).
 
-Everything else is in the app: the **Schedule** tab (times, days, holidays, whistle volume), the **Admin**
+Everything else is in the app: the **Schedule** tab (times, days, holidays, the whistle's sound and volume), the **Admin**
 screen (⚙ in the top bar: auto-start, turning off after being left paused, blocking explicit songs, sound quality,
 evening out loud and quiet songs, an unreliable-internet mode, and station order) and the **Announce** tab (quick phrases, chime, volume). It's saved in the `data`
 volume with the play history and pianobar's state, so it survives redeploys and image updates.
@@ -125,6 +125,9 @@ volume with the play history and pianobar's state, so it survives redeploys and 
 - **Block explicit songs** (Admin screen) is Pandora's own filter: it applies to every device using this
   Pandora account, and kicks in from the next batch of songs Pandora sends (within a few songs).
 - **Schedule**: what runs when; changes take effect when you press *Save*.
+- **Whistle sound** (Schedule tab): ▶ plays the current whistle on your phone, **Test whistle** over the
+  speakers. **Upload a sound** to use your own (WAV or MP3, up to 30 seconds and 10 MB; MP3s are converted to WAV).
+  It's kept in the `data` volume, so it survives updates; **Use the built-in whistle** goes back.
 - **Announce**: type and press *Announce*, or tap a quick phrase.
 - **From a shell**: `docker exec patiobar whistle`, `docker exec patiobar announce "Customer at the front desk"`.
 - **API**: the app uses a small JSON API at `/api` (e.g. `POST /api/announce` with `{"text": "..."}`,
@@ -150,7 +153,7 @@ Set `ADMIN_PASSWORD` in the stack to stop everyone else from changing things. An
 
 These need the password:
 - the schedule and settings
-- announcements and the whistle
+- announcements, the whistle, and uploading a whistle sound
 - creating, renaming and deleting stations, and editing what they're built from
 - shuffle (QuickMix)
 - thumbs up/down, "tired of this song" and bookmarks (these change your Pandora account)
@@ -254,13 +257,14 @@ Portainer: open the stack and **Pull and redeploy** (tick *Re-pull image*). Or o
 ```
 app/index.js         web server + API: runs pianobar, the schedule and announcements
 app/lib/             pandora.js (Pandora API for stations), pianobar.js (runs and parses pianobar),
-                     announcer.js, audio.js, scheduler.js, holidays.js, store.js
+                     announcer.js, audio.js, sounds.js (built-in or uploaded whistle), scheduler.js,
+                     holidays.js, store.js
 app/public/          the web app (plain JavaScript, Bootstrap; PWA manifest + service worker)
 app/bin/             eventcmd.sh (pianobar events -> server), whistle, announce
 app/test/            unit tests: cd app && npm test
 docker/entrypoint.sh sets up ALSA (dmix, so announcements can play while pianobar holds the card) and libao
 dev/                 a fake Pandora for running everything without an account or sound card
-sounds/              whistle.wav (made by dev/make-whistle.py), chime.wav
+sounds/              whistle.wav (made by dev/make-whistle.py), chime.wav: the built-in sounds
 ```
 
 How it fits together: the server starts pianobar and talks to it over stdin/stdout (its messages are tagged
@@ -299,6 +303,7 @@ Patiobar is built on these projects; thank you to their authors.
 | [Express](https://expressjs.com/) and [Socket.IO](https://socket.io/) | Web server and live updates | MIT |
 | [Bootstrap](https://getbootstrap.com/) and [Bootstrap Icons](https://icons.getbootstrap.com/) | The web app's styling and icons (`app/public/vendor/`) | MIT |
 | [Traefik](https://traefik.io/traefik/) | Reverse proxy and HTTPS certificates in the stack | MIT |
+| [mpg123](https://www.mpg123.de/) | Converts uploaded MP3 whistles to WAV (Debian package in the image) | LGPL-2.1 |
 | [Debian](https://www.debian.org/) and [Node.js](https://nodejs.org/) | The image's base system and runtime | Various free licenses |
 
 The whistle and chime sounds were synthesized for this project ([dev/make-whistle.py](dev/make-whistle.py) makes

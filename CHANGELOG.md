@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Upload your own whistle** on the Schedule tab: WAV or MP3, up to 30 seconds (MP3s are converted with mpg123,
+  now in the image). It's kept in the data volume; **Use the built-in whistle** goes back. ▶ plays the current
+  whistle on your phone first. Uploading needs the admin password.
 - **New announcement voice**: `en_US-ljspeech-medium` replaces `en_US-lessac-medium`, whose training data is
   licensed for research only. LJ Speech is public domain.
 - **New whistle sound**: an old factory chime whistle (three pipes in a low chord, with steam), synthesized from

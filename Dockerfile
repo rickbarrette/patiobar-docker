@@ -15,12 +15,12 @@ RUN set -eux; \
     curl -fsSL -o /opt/piper/voice.onnx.json "https://huggingface.co/rhasspy/piper-voices/resolve/main/$PIPER_VOICE.onnx.json"
 
 # Debian's own Node.js (20.x): the official node images have no 32-bit ARM build on trixie.
-# openssl-provider-legacy supplies Blowfish for the Pandora API.
+# openssl-provider-legacy supplies Blowfish for the Pandora API; mpg123 converts uploaded MP3 whistles to WAV.
 FROM debian:trixie-slim
 ARG PIPER_RELEASE=2023.11.14-2
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nodejs npm openssl-provider-legacy \
-       pianobar alsa-utils ca-certificates curl tini tzdata \
+       pianobar alsa-utils mpg123 ca-certificates curl tini tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=piper /opt/piper /opt/piper
 

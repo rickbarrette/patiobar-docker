@@ -9,7 +9,8 @@ const {Server} = require('socket.io');
 
 const {Pianobar, parseEventFields} = require('./lib/pianobar');
 const {Pandora, sharedStationId} = require('./lib/pandora');
-const {Audio} = require('./lib/audio');
+const {Audio, run} = require('./lib/audio');
+const {Sounds} = require('./lib/sounds');
 const {Announcer} = require('./lib/announcer');
 const {Scheduler, upcoming} = require('./lib/scheduler');
 const {Store} = require('./lib/store');
@@ -77,6 +78,7 @@ const pianobar = new Pianobar({
 });
 const audio = new Audio({mixer: env.MIXER_CONTROL || 'Digital', piper: env.PIPER_BIN, voice: env.PIPER_VOICE, log});
 const announcer = new Announcer({audio, pianobar, log});
+const sounds = new Sounds({dataDir: config.dataDir, builtInWhistle: config.whistleSound, run, log});
 
 // ---------------------------------------------------------------- state
 
@@ -297,7 +299,7 @@ async function afterStationChange(playId) {
 }
 
 function whistle() {
-    return announcer.interrupt('Whistle', [{file: config.whistleSound}], store.settings.whistle.volume);
+    return announcer.interrupt('Whistle', [{file: sounds.whistleFile()}], store.settings.whistle.volume);
 }
 
 function announce(text, {chime, volume: vol} = {}) {
@@ -621,6 +623,21 @@ api.post('/whistle', locked, async (req, res) => {
     res.json({ok: true});
 });
 
+// The whistle sound: which one plays, the file itself (to preview on a phone), and uploading your own
+api.get('/whistle/sound', (req, res) => {
+    res.set('Cache-Control', 'no-cache');
+    res.type('audio/wav').sendFile(sounds.whistleFile());
+});
+api.get('/whistle/sound/info', (req, res) => res.json(sounds.whistleInfo()));
+api.put('/whistle/sound', locked, express.raw({type: () => true, limit: '10mb'}), async (req, res) => {
+    let name = req.get('X-Filename') || '';
+    try {
+        name = decodeURIComponent(name);
+    } catch (e) { /* keep it as sent */ }
+    res.json(await sounds.saveWhistle(req.body, name));
+});
+api.delete('/whistle/sound', locked, (req, res) => res.json(sounds.removeWhistle()));
+
 api.post('/announce', locked, async (req, res) => {
     const text = String(req.body.text || '').trim();
     if (!text) throw httpError(400, 'Type something to announce');
@@ -634,7 +651,8 @@ api.use((req, res) => res.status(404).json({error: 'Not found'}));
 api.use((err, req, res, next) => {
     const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
     if (status >= 500) log.error(req.method + ' ' + req.originalUrl + ': ' + err.message);
-    res.status(status).json({error: err.message, ...(err.locked ? {locked: true} : {})});
+    const message = err.type === 'entity.too.large' ? 'That file is too big' : err.message;
+    res.status(status).json({error: message, ...(err.locked ? {locked: true} : {})});
 });
 
 app.use('/api', api);

@@ -29,6 +29,7 @@ const local = {
     pandora: null,      // Pandora account settings {explicitFilter}
     mode: null,         // {stationId, name} of the current station's mode
     admin: null,        // Admin screen status
+    whistle: null,      // which whistle sound plays {custom, name, seconds, uploadedAt}
     adminProblems: false,
     nettest: null,
     changelog: null
@@ -36,11 +37,16 @@ const local = {
 
 // ------------------------------------------------------------------ api
 
+// body: an object (sent as JSON) or a File (sent as is, e.g. an uploaded sound)
 async function api(method, path, body, retried) {
+    const file = typeof Blob !== 'undefined' && body instanceof Blob;
+    const headers = body === undefined ? {} : file
+        ? {'Content-Type': body.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(body.name || '')}
+        : {'Content-Type': 'application/json'};
     const res = await fetch('/api' + path, {
         method,
-        headers: body !== undefined ? {'Content-Type': 'application/json'} : {},
-        body: body !== undefined ? JSON.stringify(body) : undefined
+        headers,
+        body: body === undefined ? undefined : file ? body : JSON.stringify(body)
     });
     let data = null;
     try {
@@ -445,6 +451,34 @@ function loadSchedule(force) {
     }).catch((e) => toast(e.message, true));
 }
 
+function loadWhistle() {
+    api('GET', '/whistle/sound/info').then((info) => {
+        local.whistle = info;
+        if (view === 'schedule') render();
+    }).catch((e) => toast(e.message, true));
+}
+
+function whistleSection(settings) {
+    const w = local.whistle;
+    if (!w) loadWhistle();
+    const detail = !w ? '' : w.custom
+        ? 'Uploaded' + (w.uploadedAt ? ' ' + new Date(w.uploadedAt).toLocaleDateString() : '') + (w.seconds ? ' · ' + w.seconds + ' s' : '')
+        : 'Built in';
+    return `<h2 class="section">Whistle</h2>
+    <div class="list"><div class="row-item"><i class="bi bi-bell"></i>
+        <div class="grow"><div class="name">${esc(!w ? '…' : w.custom ? w.name : 'Factory chime whistle')}</div><div class="meta">${esc(detail)}</div></div>
+        <button class="icon" data-act="whistle-preview" aria-label="Listen on this device"><i class="bi bi-${whistlePreview && !whistlePreview.paused ? 'stop-fill' : 'play-fill'}"></i></button></div></div>
+    <div class="chips mt-2">
+        <button class="chip" data-act="whistle-upload" data-admin><i class="bi bi-upload"></i>Upload a sound</button>
+        ${w && w.custom ? '<button class="chip" data-act="whistle-reset" data-admin><i class="bi bi-arrow-counterclockwise"></i>Use the built-in whistle</button>' : ''}
+    </div>
+    <input type="file" id="whistle-file" accept=".wav,.mp3,audio/wav,audio/x-wav,audio/mpeg" hidden>
+    <p class="small mt-2" style="color:#5d7589">WAV or MP3, up to 30 seconds. ▶ plays it on this device; Test whistle plays it over the speakers.</p>
+    <div class="volume"><i class="bi bi-volume-up"></i><input type="range" min="0" max="100" value="${settings.whistle.volume}" data-setting="whistle.volume" aria-label="Whistle volume"><span class="pct">${settings.whistle.volume}%</span></div>`;
+}
+
+let whistlePreview = null;
+
 function viewSchedule() {
     if (!local.schedule) {
         loadSchedule();
@@ -487,8 +521,7 @@ function viewSchedule() {
     <div class="chips mt-2"><button class="chip" data-act="sched-add"><i class="bi bi-plus-lg"></i>Add</button>
         <button class="chip" data-act="whistle" data-admin><i class="bi bi-bell"></i>Test whistle</button></div>
 
-    <h2 class="section">Whistle volume</h2>
-    <div class="volume"><i class="bi bi-bell"></i><input type="range" min="0" max="100" value="${settings.whistle.volume}" data-setting="whistle.volume"><span class="pct">${settings.whistle.volume}%</span></div>
+    ${whistleSection(settings)}
 
     <h2 class="section">Holidays: no schedule on</h2>
     <div class="list">${nextHolidays.map((h) => `
@@ -869,6 +902,19 @@ const handlers = {
     'lock': () => (isLocked() ? unlock() : lockAgain()),
     'player': (b, arg) => act(b, () => api('POST', '/player/' + arg), arg === 'bookmark-song' ? 'Bookmarked' : null),
     'whistle': (b) => act(b, () => api('POST', '/whistle')),
+    'whistle-preview': () => {
+        if (whistlePreview && !whistlePreview.paused) {
+            whistlePreview.pause();
+        } else {
+            whistlePreview = new Audio('/api/whistle/sound?t=' + Date.now());
+            whistlePreview.addEventListener('ended', render);
+            whistlePreview.play().catch((e) => toast('Could not play it here: ' + e.message, true));
+        }
+        render();
+    },
+    'whistle-upload': () => $('#whistle-file').click(),
+    'whistle-reset': (b) => act(b, () => api('DELETE', '/whistle/sound'), 'Using the built-in whistle')
+        .then((info) => { if (info) { local.whistle = info; render(); } }),
     'explain': async (b) => {
         local.explain = 'Asking Pandora...';
         render();
@@ -1031,6 +1077,15 @@ document.addEventListener('submit', async (e) => {
 
 document.addEventListener('change', (e) => {
     const t = e.target;
+    if (t.id === 'whistle-file') {
+        const file = t.files && t.files[0];
+        t.value = '';
+        if (!file) return;
+        toast('Uploading ' + file.name + '…');
+        act(null, () => api('PUT', '/whistle/sound', file), 'New whistle sound saved')
+            .then((info) => { if (info) { local.whistle = info; render(); } });
+        return;
+    }
     if (t.id === 'volume') {
         act(null, () => api('PUT', '/volume', {volume: +t.value}));
         return;

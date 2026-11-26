@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **HTTPS**: the remote is served at a real name on your domain (`RADIO_HOST`) with a Let's Encrypt certificate
+  that Traefik gets through a DNS challenge at Name.com. Plain HTTP redirects there, except `/hook` and `/api`,
+  which keep answering on HTTP for Home Assistant and scripts. The stack needs four new variables; see the README.
+- **Fixed**: the Admin screen said "No sound card found" while the music played. Docker hides `/proc/asound`
+  inside containers, so the screen now asks ALSA (`aplay -l`) the same way the startup check does.
+
 ## 2026.11.6
 
 - **Admin screen** (⚙ in the top bar, behind the admin password): the radio settings, plus what you need to

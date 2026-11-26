@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.11.8
 
 - **Upload your own whistle** on the Schedule tab: WAV or MP3, up to 30 seconds (MP3s are converted with mpg123,
   now in the image). It's kept in the data volume; **Use the built-in whistle** goes back. ▶ plays the current

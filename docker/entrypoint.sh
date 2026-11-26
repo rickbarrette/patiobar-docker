@@ -34,7 +34,10 @@ fi
 printf 'default_driver=%s\nquiet\n' "${LIBAO_DRIVER:-alsa}" > /etc/libao.conf
 
 if ! aplay -l 2>/dev/null | grep -q '^card'; then
+  # Without a card pianobar fails every song and races on to the next, burning through Pandora's songs,
+  # so the server won't start the music (the fake Pandora below plays silently and is fine)
   echo "WARNING: no sound card found. Is /dev/snd passed to the container and the HiFiBerry overlay loaded?" >&2
+  export NO_SOUND_CARD=true
 fi
 
 # Development: a fake Pandora on 127.0.0.1 and silent audio (see dev/README.md)

@@ -223,8 +223,15 @@ async function refreshStations() {
 }
 
 const NO_STATIONS = 'Your Pandora account has no stations yet. Create one on the Stations tab.';
+const NO_SOUND_CARD = 'No sound card found, so the music won\'t start. Check the amp is connected and /dev/snd is passed to the container, then restart the container.';
+// Set by the entrypoint. Without a card pianobar would race through songs; the fake Pandora plays silently.
+const noSoundCard = env.NO_SOUND_CARD === 'true' && !fake;
 
 function startPlayer(stationId) {
+    if (noSoundCard) {
+        pianobar.update({error: NO_SOUND_CARD});
+        throw httpError(409, NO_SOUND_CARD);
+    }
     const loaded = !pandoraError; // if the list couldn't load, trust the ids we have
     if (loaded && stations.length === 0) {
         pianobar.update({error: NO_STATIONS}); // pianobar crashes with no stations

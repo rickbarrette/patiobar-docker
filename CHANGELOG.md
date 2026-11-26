@@ -17,6 +17,8 @@
 - **Add a shared station** from a Pandora station link (Stations → Add from link). Shared stations can be turned
   into your own copy (Make it my own, or by renaming), which editing what they're built from needs.
 - **Skipped songs** are marked in the History tab.
+- **No sound card, no music**: if the container starts without a sound card, the music won't start (with a
+  message saying what to check) instead of pianobar racing through songs it can't play.
 - **More radio settings** on the Admin screen: sound quality (moved from `PANDORA_AUDIO_QUALITY`, which is now
   only the starting value), evening out loud and quiet songs, an unreliable-internet mode (bigger buffer, more
   retries, longer network timeout), and station order (Pandora's or A to Z, with QuickMix first). Changing sound quality, evening-out or

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const {LogBuffer, CallStats, decodeThrottled, health} = require('../lib/diagnostics');
+const {LogBuffer, CallStats, decodeThrottled, health, parseAplay} = require('../lib/diagnostics');
 
 test('the log buffer keeps the last lines and counts problems, and still logs', () => {
     const printed = [];
@@ -35,9 +35,18 @@ test('Raspberry Pi power flags (vcgencmd get_throttled)', () => {
     assert.strictEqual(decodeThrottled(null), null);
 });
 
-test('health reads what this machine has without throwing', () => {
-    const h = health({dataDir: '/tmp'});
+test('health reads what this machine has without throwing', async () => {
+    const h = await health({dataDir: '/tmp'});
     assert.ok(h.uptime.app >= 0);
     assert.ok(h.memory.totalBytes > 0);
     assert.ok(h.disk === null || h.disk.totalBytes > 0);
+});
+
+test('parseAplay names the first card, or null when there is none', () => {
+    const out = '**** List of PLAYBACK Hardware Devices ****\n' +
+        'card 0: sndrpihifiberry [snd_rpi_hifiberry_dacplus], device 0: HiFiBerry DAC+ HiFi pcm512x-hifi-0 [HiFiBerry DAC+ HiFi pcm512x-hifi-0]\n' +
+        '  Subdevices: 1/1\n  Subdevice #0: subdevice #0\n';
+    assert.equal(parseAplay(out), 'HiFiBerry DAC+ HiFi pcm512x-hifi-0');
+    assert.equal(parseAplay('aplay: device_list:274: no soundcards found...'), null);
+    assert.equal(parseAplay(null), null);
 });

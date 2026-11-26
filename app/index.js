@@ -361,10 +361,10 @@ api.post('/admin/login', (req, res) => {
 });
 
 // Admin screen: diagnostics and the changelog
-api.get('/admin/status', locked, (req, res) => {
+api.get('/admin/status', locked, async (req, res) => {
     res.json({
         versions: versionInfo,
-        health: diag.health({dataDir: config.dataDir}),
+        health: await diag.health({dataDir: config.dataDir}),
         pandora: Object.assign(callStats.toJSON(), {endpoint: pandora.endpoint, fake}),
         player: Object.assign({}, stats, {running: pianobar.state.running, startedAt: pianobar.state.running ? pianobar.startedAt : null, error: pianobar.state.error}),
         security: {adminPassword: admin.required, webhookToken: !!config.webhookToken},

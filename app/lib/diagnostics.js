@@ -148,11 +148,22 @@ function wifi() {
     return m ? {iface: m[1], quality: parseFloat(m[2]), signalDbm: parseFloat(m[3])} : null;
 }
 
-function soundCard() {
+// First card in `aplay -l` output, e.g. "card 0: sndrpihifiberry [snd_rpi_hifiberry_dacplus], device 0:
+// HiFiBerry DAC+ HiFi pcm512x-hifi-0 [...]" → "HiFiBerry DAC+ HiFi pcm512x-hifi-0"
+function parseAplay(out) {
+    const m = (out || '').match(/^card \d+: [^\[]*\[([^\]]*)\], device \d+: ([^\[\n]*)/m);
+    return m ? (m[2].trim() || m[1].trim()) : null;
+}
+
+// Docker masks /proc/asound inside containers, so ask ALSA through /dev/snd (the same check the entrypoint
+// makes); /proc is only the fallback when running outside Docker without aplay
+async function soundCard() {
+    const card = parseAplay(await run('aplay', ['-l']));
+    if (card) return card;
     const raw = read('/proc/asound/cards');
     if (!raw || /no soundcards/i.test(raw)) return null;
     const m = raw.match(/^\s*\d+\s+\[[^\]]*\]:\s*(.+)$/m);
-    return m ? m[1].trim() : raw.trim().split('\n')[0];
+    return m ? m[1].trim() : null;
 }
 
 function disk(dir) {
@@ -164,7 +175,7 @@ function disk(dir) {
     }
 }
 
-function health({dataDir}) {
+async function health({dataDir}) {
     return {
         uptime: {system: Math.round(os.uptime()), app: Math.round(process.uptime())},
         load: os.loadavg().map((n) => Math.round(n * 100) / 100),
@@ -175,7 +186,7 @@ function health({dataDir}) {
         disk: disk(dataDir),
         traffic: traffic(),
         wifi: wifi(),
-        soundCard: soundCard()
+        soundCard: await soundCard()
     };
 }
 
@@ -207,4 +218,4 @@ async function netTest({endpoint, apiCall}) {
     return {at: new Date().toISOString(), steps};
 }
 
-module.exports = {LogBuffer, CallStats, versions, health, netTest, decodeThrottled};
+module.exports = {LogBuffer, CallStats, versions, health, netTest, decodeThrottled, parseAplay};

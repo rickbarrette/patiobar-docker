@@ -16,6 +16,7 @@ RUN set -eux; \
 # Debian's own Node.js (20.x): the official node images have no 32-bit ARM build on trixie.
 # openssl-provider-legacy supplies Blowfish for the Pandora API.
 FROM debian:trixie-slim
+ARG PIPER_RELEASE=2023.11.14-2
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nodejs npm openssl-provider-legacy \
        pianobar alsa-utils ca-certificates curl tini tzdata \
@@ -31,7 +32,9 @@ ENV NODE_ENV=production \
     MIXER_CONTROL=Digital \
     ALSA_CARD=0 \
     PIPER_BIN=/opt/piper/piper \
-    PIPER_VOICE=/opt/piper/voice.onnx
+    PIPER_VOICE=/opt/piper/voice.onnx \
+    PIPER_RELEASE=$PIPER_RELEASE \
+    PIPER_VOICE_NAME=en_US-lessac-medium
 
 WORKDIR /app
 COPY app/package.json app/package-lock.json ./
@@ -41,7 +44,7 @@ COPY app/ ./
 COPY sounds/ ./sounds/
 COPY dev/ /dev-tools/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
-COPY VERSION ./
+COPY VERSION CHANGELOG.md ./
 RUN ln -s /app/bin/whistle /usr/local/bin/whistle && ln -s /app/bin/announce /usr/local/bin/announce
 
 # Settings, play history, station list and pianobar's state survive container rebuilds

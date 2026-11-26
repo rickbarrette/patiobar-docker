@@ -96,10 +96,11 @@ The stack's environment variables (Portainer, or `.env`) hold only what the app 
 
 Rarely needed (add to the compose file's `environment`): `ALSA_CARD` (default `0`; the Amp2's card number or name
 if it isn't card 0), `MIXER_CONTROL` (default `Digital`, the Amp2's volume control),
-`PANDORA_AUDIO_QUALITY` (`high`, `medium` or `low`).
+`PANDORA_AUDIO_QUALITY` (`high`, `medium` or `low`: only the starting value, after that it's set in the app).
 
-Everything else is in the app: the **Schedule** tab (times, days, holidays, whistle volume, auto-start, turning
-off after being left paused) and the **Announce** tab (quick phrases, chime, volume). It's saved in the `data`
+Everything else is in the app: the **Schedule** tab (times, days, holidays, whistle volume), the **Admin**
+screen (⚙ in the top bar: auto-start, turning off after being left paused, blocking explicit songs, sound quality,
+evening out loud and quiet songs, an unreliable-internet mode, and station order) and the **Announce** tab (quick phrases, chime, volume). It's saved in the `data`
 volume with the play history and pianobar's state, so it survives redeploys and image updates.
 
 ## Using it
@@ -109,15 +110,29 @@ volume with the play history and pianobar's state, so it survives redeploys and 
   - Android (Chrome): ⋮ → *Add to Home screen*. Over plain HTTP this is a shortcut; for a real installed app the
     remote needs HTTPS (see [HTTPS](#https)).
 - **Playing**: play/pause, skip, thumbs up/down, tired of it (not for a month), volume (drives the amp), why this
-  song, up next, bookmark, start a station from this song or artist, turn the radio on/off, blow the whistle.
+  song, up next, bookmark, start a station from this song or artist, turn the radio on/off, blow the whistle, and
+  the station's **mode**: Pandora's My Station, Crowd Faves, Deep Cuts, Discovery, Newly Released, Artist Only and
+  so on (the list depends on the station). Picking a mode starts it right away, and anyone can change it, like
+  switching stations.
 - **Stations**: tap to play; ⋮ for rename, delete, shuffle, and what the station is built from (add or remove
-  artists and songs, remove thumbs). Search at the top to create one, or browse Pandora's genre stations.
-- **History**: every song played, by day, with its thumbs and a link to Pandora.
+  artists and songs, remove thumbs). Search at the top to create one, browse Pandora's genre stations, or
+  **Add from link** to paste a station someone shared with you. A shared station plays as-is; **Make it my own**
+  (or renaming it) turns it into your own copy so you can edit what it's built from.
+- **History**: every song played, by day, with its thumbs and a link to Pandora. Songs that finished since the
+  radio last started (the last 20) have a 👍 button to thumb them up or down or mark them tired. Songs someone
+  skipped are marked *Skipped*, so you can see what the shop doesn't like.
+- **Block explicit songs** (Admin screen) is Pandora's own filter: it applies to every device using this
+  Pandora account, and kicks in from the next batch of songs Pandora sends (within a few songs).
 - **Schedule**: what runs when; changes take effect when you press *Save*.
 - **Announce**: type and press *Announce*, or tap a quick phrase.
 - **From a shell**: `docker exec patiobar whistle`, `docker exec patiobar announce "Customer at the front desk"`.
 - **API**: the app uses a small JSON API at `/api` (e.g. `POST /api/announce` with `{"text": "..."}`,
   `POST /api/whistle`). For automation, use the [webhooks](#home-assistant) instead.
+- **Admin screen** (⚙ in the top bar): settings, and what you need when something's wrong. It shows warnings
+  first (under-voltage, overheating, no sound card, SD card nearly full, Pandora errors), then how long
+  everything's been up, songs, skips and pianobar crashes, Pandora response times and errors, data used, a
+  **Test connection** button (timing the name lookup, the connection and a real Pandora request), Pi
+  temperature, power, load, memory and SD card space, every version, the last 50 log lines, and the changelog.
 - **Logs**: Portainer's container logs, or `docker logs -f patiobar`: one line per scheduled action, station change
   and error.
 - **Traefik dashboard**: <http://192.168.0.2:8080/> (no login; it's only reachable on the shop network).

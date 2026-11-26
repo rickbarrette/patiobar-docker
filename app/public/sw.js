@@ -1,6 +1,6 @@
 // Service worker: keeps the app shell so the remote opens instantly; everything live
 // (API, socket.io) always goes to the network.
-const CACHE = 'patiobar-v3';
+const CACHE = 'patiobar-v6';
 const SHELL = [
     '/', '/index.html', '/app.js', '/app.css', '/manifest.webmanifest',
     '/vendor/bootstrap.min.css', '/vendor/bootstrap-icons.min.css', '/vendor/fonts/bootstrap-icons.woff2',

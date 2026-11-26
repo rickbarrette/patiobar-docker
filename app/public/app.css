@@ -135,3 +135,23 @@ h2.section { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em;
 
 .spin { display: inline-block; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.row-item .meta.wrap { white-space: normal; }
+.skipped { color: #c9a35a; }
+
+/* Admin screen */
+#gear { text-decoration: none; display: inline-flex; }
+#gear.active { color: var(--accent); }
+.log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; padding: 6px 0; max-height: 360px; overflow-y: auto; }
+.log-line { padding: 3px 12px; color: #b9c8d4; word-break: break-word; }
+.log-line.warn { color: #ffd27a; }
+.log-line.error { color: #ff9aa5; }
+.log-time { color: #5d7589; }
+.changelog { background: #13283a; border-radius: 12px; padding: 4px 14px; font-size: .9rem; }
+.changelog .release { border-bottom: 1px solid #1d3649; padding: 10px 0; }
+.changelog .release:last-child { border-bottom: 0; }
+.changelog summary { font-weight: 600; color: var(--accent); cursor: pointer; }
+.changelog .release-body { margin-top: 8px; color: #cfdbe5; }
+.changelog ul { padding-left: 1.1em; margin-bottom: 6px; }
+.changelog li { margin-bottom: 6px; }
+.changelog code { color: #ffd27a; }
+.changelog strong { color: #fff; font-weight: 600; }

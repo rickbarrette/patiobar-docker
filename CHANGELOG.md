@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026.11.6
+
+- **Admin screen** (⚙ in the top bar, behind the admin password): the radio settings, plus what you need to
+  diagnose problems. That covers how long the Pi, Patiobar and the music have been running; Pi temperature and
+  power warnings (under-voltage causes dropouts); Pandora response times, errors and data used; a **Test
+  connection** button that times each step of reaching Pandora; versions of everything; the recent log; and
+  this changelog.
+- **Block explicit songs**: Pandora's explicit content filter as a switch on the Admin screen. It's an account
+  setting, so it applies to every device on the account.
+- **Rate earlier songs**: thumbs up/down or tired on songs in the History tab that finished since the radio last
+  started (pianobar remembers the last 20).
+- **Station modes**: Pandora's My Station, Crowd Faves, Deep Cuts, Discovery, Newly Released, Artist Only and the
+  like, from a chip on the Playing screen or a station's sheet. Takes effect right away. Open to everyone, like
+  switching stations.
+- **Add a shared station** from a Pandora station link (Stations → Add from link). Shared stations can be turned
+  into your own copy (Make it my own, or by renaming), which editing what they're built from needs.
+- **Skipped songs** are marked in the History tab.
+- **More radio settings** on the Admin screen: sound quality (moved from `PANDORA_AUDIO_QUALITY`, which is now
+  only the starting value), evening out loud and quiet songs, an unreliable-internet mode (bigger buffer, more
+  retries, longer network timeout), and station order (Pandora's or A to Z, with QuickMix first). Changing sound quality, evening-out or
+  the connection setting restarts the music for a few seconds.
+- These are admin-locked like the other settings, station changes and thumbs.
+
 ## 2026.11.5
 
 - **The remote connects behind proxies and port forwards that don't pass WebSockets.** It used to sit on

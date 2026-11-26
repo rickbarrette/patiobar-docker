@@ -30,12 +30,15 @@ function parseStationListItem(text) {
     return m ? {index: parseInt(m[1], 10), name: m[3], isQuickMix: m[2].includes('Q')} : null;
 }
 
-// "0|~|ZZ Top|~|La Grange|~|03:51" -> {artist, title, duration}
+// " 0|~|ZZ Top|~|La Grange|~|03:51" -> {index, artist, title, duration}
 function parseSongListItem(text) {
     const parts = text.split(LIST_SEP);
     if (parts.length < 4) return null;
-    return {artist: parts[1], title: parts[2], duration: parts[3]};
+    return {index: parseInt(parts[0], 10), artist: parts[1], title: parts[2], duration: parts[3]};
 }
+
+// How many finished songs pianobar remembers (and so can still be rated)
+const HISTORY = 20;
 
 // "01:02/03:45" -> {elapsed: 62, total: 225}
 function parseTime(text) {
@@ -92,12 +95,17 @@ class Pianobar extends EventEmitter {
         return this.state.running && !this.state.paused && !!this.state.song;
     }
 
-    writeConfig({user, password, quality = 'high', stationId}) {
+    writeConfig({user, password, quality = 'high', stationId, gainMul, bufferSeconds, maxRetry, timeoutSeconds}) {
         fs.mkdirSync(this.configDir, {recursive: true});
         const lines = {
             user,
             password,
             audio_quality: quality,
+            gain_mul: gainMul,
+            buffer_seconds: bufferSeconds,
+            max_retry: maxRetry,
+            timeout: timeoutSeconds,
+            history: HISTORY,
             event_command: this.eventCommand,
             format_time: '%e/%t',
             format_list_song: ['%i', '%a', '%t', '%d'].join(LIST_SEP),
@@ -118,6 +126,7 @@ class Pianobar extends EventEmitter {
         this.stopping = false;
         this.loginFailed = false;
         this.prompts = [];
+        this.startedAt = new Date().toISOString();
         this.update({running: true, starting: true, paused: false, song: null, time: null, error: null, message: 'Starting...'});
         this.log.info('Starting pianobar');
         const child = spawn(this.bin, [], {
@@ -194,12 +203,47 @@ class Pianobar extends EventEmitter {
         if (this.state.paused) this.resume(); else this.pause();
     }
 
-    next() { this.send('n'); }
+    next() {
+        this.skipAt = Date.now(); // so songfinish can tell a skip from a song that played out
+        this.send('n');
+    }
     love() { this.send('+'); }
     ban() { this.send('-'); }
     tired() { this.send('t'); }
     bookmark(kind) { this.ask('b', /Bookmark/, kind === 'artist' ? 'a' : 's'); }
     createFromCurrent(kind) { this.ask('v', /Create station from/, kind === 'artist' ? 'a' : 's'); }
+
+    // Thumbs up/down or tired on a song that already finished, through pianobar's history ("h").
+    // Resolves false if pianobar doesn't remember the song (played before it started, or too long ago).
+    rateFromHistory({artist, title}, action) {
+        const key = {love: '+', ban: '-', tired: 't'}[action];
+        if (!this.child || !key) return Promise.resolve(false);
+        return new Promise((resolve) => {
+            const what = {question: /What to do with this song/, answer: key, at: Date.now()};
+            const select = {
+                question: /Select song/,
+                at: Date.now(),
+                answer: (q, list) => {
+                    const song = list.map(parseSongListItem).find((s) => s && s.artist === artist && s.title === title);
+                    clearTimeout(timer);
+                    if (!song) {
+                        this.prompts = this.prompts.filter((p) => p !== what);
+                        resolve(false);
+                        return '\n'; // cancels
+                    }
+                    resolve(true);
+                    return song.index + '\n';
+                }
+            };
+            // No question comes when the history is empty ("No history yet.")
+            const timer = setTimeout(() => {
+                this.prompts = this.prompts.filter((p) => p !== select && p !== what);
+                resolve(false);
+            }, 5000);
+            this.prompts.push(select, what);
+            this.send('h');
+        });
+    }
 
     // Switch station by name, using pianobar's own station list
     selectStation(name) {
@@ -356,12 +400,20 @@ class Pianobar extends EventEmitter {
             case 'songlove':
             case 'songban':
             case 'songshelf':
-                if (this.state.song && fields.title === this.state.song.title) {
+                if (this.state.song && fields.title === this.state.song.title && fields.artist === this.state.song.artist) {
                     const rating = name === 'songlove' ? 1 : name === 'songban' ? 2 : 3;
                     this.update({song: Object.assign({}, this.state.song, {rating})});
                 }
                 this.emit('feedback', name, fields);
                 break;
+            case 'songfinish': {
+                const played = parseInt(fields.songPlayed || '0', 10);
+                const duration = parseInt(fields.songDuration || '0', 10);
+                const skipped = !!this.skipAt && Date.now() - this.skipAt < 15000 && duration > 0 && played < duration - 2;
+                this.skipAt = null;
+                if (skipped) this.emit('skipped', {title: fields.title, artist: fields.artist, played});
+                break;
+            }
             case 'usergetstations':
             case 'stationcreate':
             case 'stationdelete':

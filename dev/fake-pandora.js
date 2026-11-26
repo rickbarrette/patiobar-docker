@@ -86,6 +86,11 @@ function findStation(token) {
 }
 
 function stationFromMusic(token) {
+    if (/^\d+$/.test(token)) {
+        // A shared station's id (pianobar's "j")
+        const orig = stations.find((s) => s.stationId === token);
+        return {name: (orig ? orig.stationName : 'Shared Station ' + token.slice(-4)), seed: {kind: 'artist', artistName: 'Shared'}, shared: true};
+    }
     const [kind, index] = [token[0], parseInt(token.slice(1), 10)];
     if (kind === 'R') {
         const name = catalog.artists[index];
@@ -134,6 +139,26 @@ function playlist(station, host) {
     return {items};
 }
 
+const settings = {explicit: false};
+
+const MODES = [
+    {modeId: 0, modeName: 'My Station', modeDescription: 'Plays music you\'ll love, based on your thumbs.', isAlgorithmicMode: true},
+    {modeId: 1, modeName: 'Crowd Faves', modeDescription: 'Plays the songs other listeners thumb up most.', isAlgorithmicMode: true},
+    {modeId: 2, modeName: 'Deep Cuts', modeDescription: 'Plays lesser-known songs from the station\'s artists.', isAlgorithmicMode: true},
+    {modeId: 3, modeName: 'Discovery', modeDescription: 'Plays more artists you don\'t usually hear.', isAlgorithmicMode: true},
+    {modeId: 4, modeName: 'Newly Released', modeDescription: 'Plays the latest releases.', isAlgorithmicMode: true},
+    {modeId: 5, modeName: 'Artist Only', modeDescription: 'Plays only this station\'s artist.', isTakeoverMode: true}
+];
+function stationById(stationId) {
+    const s = stations.find((st) => st.stationId === stationId);
+    if (!s) throw {code: 1006, message: 'Station not found'};
+    return s;
+}
+function modesJson(s) {
+    const current = s.modeId || 0;
+    return {currentModeId: current, availableModes: MODES.map((m) => Object.assign({}, m, {active: m.modeId === current}))};
+}
+
 const methods = {
     'auth.partnerLogin': () => {
         const sync = Buffer.concat([Buffer.from('junk'), Buffer.from(String(Math.floor(Date.now() / 1000)))]);
@@ -147,6 +172,27 @@ const methods = {
     'auth.userLogin': (b) => {
         if (b.username !== USER || b.password !== PASSWORD) throw {code: 1002, message: 'Invalid login'};
         return {userAuthToken: 'user-token', userId: '7', username: USER, canListen: true};
+    },
+    'user.getSettings': () => ({username: USER, isExplicitContentFilterEnabled: settings.explicit, isProfilePrivate: false}),
+    'user.changeSettings': (b) => {
+        if (b.currentUsername !== USER || b.currentPassword !== PASSWORD) throw {code: 1002, message: 'Invalid login'};
+        if (typeof b.isExplicitContentFilterEnabled === 'boolean') settings.explicit = b.isExplicitContentFilterEnabled;
+        return {};
+    },
+    'station.transformSharedStation': (b) => {
+        const s = findStation(b.stationToken);
+        if (!s.isShared) throw {code: 0, message: 'not a shared station'};
+        // Your own copy gets a new id, like Pandora's
+        const own = makeStation(s.stationName, s.seeds.map(({seedId, ...rest}) => rest));
+        stations.splice(stations.indexOf(s), 1, own);
+        return stationJson(own);
+    },
+    'interactiveradio.v1.getAvailableModesSimple': (b) => modesJson(stationById(b.stationId)),
+    'interactiveradio.v1.setAndGetAvailableModes': (b) => {
+        const s = stationById(b.stationId);
+        if (!MODES.some((m) => m.modeId === b.modeId)) throw {code: 0, message: 'bad modeId'};
+        s.modeId = b.modeId;
+        return modesJson(s);
     },
     'user.getStationList': () => ({stations: stations.map(stationJson)}),
     'station.getPlaylist': (b, host) => playlist(findStation(b.stationToken), host),
@@ -191,6 +237,7 @@ const methods = {
                 : {name: t.songName + ' Radio', seed: {kind: 'song', songName: t.songName, artistName: t.artistName}};
         }
         const s = makeStation(made.name, [made.seed]);
+        s.isShared = !!made.shared;
         stations.push(s);
         return stationJson(s);
     },

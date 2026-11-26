@@ -25,7 +25,13 @@ const local = {
     history: null,
     schedule: null,     // {settings, holidays, upcoming, dirty}
     upcoming: null,     // up next songs
-    explain: null
+    explain: null,
+    pandora: null,      // Pandora account settings {explicitFilter}
+    mode: null,         // {stationId, name} of the current station's mode
+    admin: null,        // Admin screen status
+    adminProblems: false,
+    nettest: null,
+    changelog: null
 };
 
 // ------------------------------------------------------------------ api
@@ -175,6 +181,13 @@ socket.on('time', (t) => {
     time = t;
     renderProgress();
 });
+socket.on('history-update', (item) => {
+    const h = local.history && local.history.find((x) => x.at === item.at);
+    if (h) {
+        Object.assign(h, item);
+        if (view === 'history') render();
+    }
+});
 socket.on('history', (items) => {
     if (local.history) {
         local.history = items.concat(local.history).slice(0, 200);
@@ -202,6 +215,7 @@ function renderStatus() {
 
 function render() {
     document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === view));
+    $('#gear').classList.toggle('active', view === 'admin');
     const el = $('#view');
     if (!state) {
         el.innerHTML = '<div class="empty"><i class="bi bi-arrow-repeat spin"></i> Connecting...</div>';
@@ -217,7 +231,7 @@ function render() {
     if (view === 'playing') renderProgress();
 }
 
-const VIEWS = {playing: viewPlaying, stations: viewStations, history: viewHistory, schedule: viewSchedule, announce: viewAnnounce};
+const VIEWS = {playing: viewPlaying, stations: viewStations, history: viewHistory, schedule: viewSchedule, announce: viewAnnounce, admin: viewAdmin};
 
 function banners() {
     const p = state.player;
@@ -294,9 +308,38 @@ function viewPlaying() {
     <h2 class="section">Radio</h2>
     <div class="chips">
         <button class="chip" data-act="player" data-arg="${on ? 'stop' : 'start'}"><i class="bi bi-power"></i>${on ? 'Turn off' : 'Turn on'}</button>
+        ${modeChip()}
         <button class="chip" data-act="whistle" data-admin><i class="bi bi-bell"></i>Blow whistle</button>
     </div>
     <p class="text-center mt-4 small" style="color:#5d7589">Patiobar ${esc(state.version)}</p>`;
+}
+
+// Current station's mode, fetched when the station changes
+function modeChip() {
+    const st = state.player.station;
+    const station = st && state.stations.find((x) => x.id === st.id);
+    if (!station || station.isQuickMix) return '';
+    if (!local.mode || local.mode.stationId !== station.id) {
+        local.mode = {stationId: station.id, name: null};
+        api('GET', '/stations/' + encodeURIComponent(station.id) + '/modes').then((r) => {
+            const m = r.modes.find((x) => x.active);
+            if (local.mode.stationId === station.id) local.mode.name = m ? m.name : null;
+            if (view === 'playing') render();
+        }).catch(() => {});
+    }
+    return `<button class="chip" data-act="modes" data-arg="${esc(station.id)}"><i class="bi bi-sliders"></i>${esc(local.mode.name || 'Station mode')}</button>`;
+}
+
+async function modesSheet(id) {
+    const st = state.stations.find((x) => x.id === id);
+    openSheet((st ? st.name : 'Station') + ': mode', '<div class="empty"><i class="bi bi-arrow-repeat spin"></i></div>');
+    const r = await act(null, () => api('GET', '/stations/' + encodeURIComponent(id) + '/modes'));
+    if (!r) return closeSheet();
+    openSheet((st ? st.name : 'Station') + ': mode', `<p class="small" style="color:#9fb3c4">Pandora's listening modes for this station. Picking one starts it right away.</p>
+        <div class="list">${r.modes.map((m) => `
+        <div class="row-item tap ${m.active ? 'current' : ''}" data-act="mode-set" data-arg="${esc(String(m.id))}" data-station="${esc(id)}">
+            <div class="grow"><div class="name">${esc(m.name)}</div><div class="meta wrap">${esc(m.description)}</div></div>
+            ${m.active ? '<i class="bi bi-check-lg" style="color:var(--accent)"></i>' : ''}</div>`).join('') || '<div class="empty">Pandora has no modes for this station</div>'}</div>`);
 }
 
 function renderProgress() {
@@ -339,6 +382,7 @@ function viewStations() {
         <button class="btn btn-accent" aria-label="Search"><i class="bi bi-search"></i></button>
     </form>
     <div class="chips mt-2"><button class="chip" data-act="genres"><i class="bi bi-music-note-beamed"></i>Browse genres</button>
+        <button class="chip" data-act="shared-open" data-admin><i class="bi bi-link-45deg"></i>Add from link</button>
         <button class="chip" data-act="refresh-stations"><i class="bi bi-arrow-repeat"></i>Refresh</button></div>
     ${results}
     <h2 class="section">Your stations (${list.length})</h2>
@@ -355,9 +399,14 @@ function viewHistory() {
     }
     if (!local.history.length) return '<div class="empty">No songs played yet</div>';
     const icon = {1: '<i class="bi bi-hand-thumbs-up-fill text-success"></i>', 2: '<i class="bi bi-hand-thumbs-down-fill text-danger"></i>', 3: '<i class="bi bi-moon-stars"></i>'};
+    // pianobar can rate the last 20 finished songs since it started (not the one playing: use the main controls)
+    const p = state.player;
+    let rateLeft = 20;
     let lastDay = '';
     let html = '';
-    for (const h of local.history) {
+    for (const [i, h] of local.history.entries()) {
+        const isCurrent = i === 0 && p.song && h.title === p.song.title && h.artist === p.song.artist;
+        const rateable = !!p.startedAt && h.at >= p.startedAt && !isCurrent && rateLeft-- > 0;
         const d = new Date(h.at);
         const day = dateOf(d, {weekday: 'long', month: 'short', day: 'numeric'});
         if (day !== lastDay) {
@@ -367,19 +416,32 @@ function viewHistory() {
         }
         html += `<div class="row-item">
             ${h.coverArt ? `<img class="thumb" src="${esc(h.coverArt)}" alt="" loading="lazy">` : '<div class="thumb"><i class="bi bi-music-note-beamed"></i></div>'}
-            <div class="grow"><div class="name">${esc(h.title)}</div><div class="meta">${esc(h.artist)} &middot; ${esc(h.station)}</div></div>
+            <div class="grow"><div class="name">${esc(h.title)}</div><div class="meta">${h.skipped ? `<span class="skipped" title="Skipped after ${fmt(h.played || 0)}"><i class="bi bi-skip-forward-fill"></i> Skipped</span> &middot; ` : ''}${esc(h.artist)} &middot; ${esc(h.station)}</div></div>
             <div class="text-end"><div class="meta">${timeOf(d)}</div>${icon[h.rating] || ''}</div>
+            ${rateable ? `<button class="icon" data-act="history-rate-open" data-arg="${esc(h.at)}" data-admin aria-label="Rate this song"><i class="bi bi-hand-thumbs-up"></i></button>` : ''}
             ${h.detailUrl ? `<a class="icon btn" href="${esc(h.detailUrl)}" target="_blank" rel="noopener" aria-label="Open on Pandora"><i class="bi bi-box-arrow-up-right"></i></a>` : ''}
         </div>`;
     }
     return html + '</div>';
 }
 
+function select(setting, value, options) {
+    return `<select class="form-select form-select-sm" style="width:auto" data-setting="${setting}">${options.map(([v, label]) =>
+        `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
+}
+
+function loadPandoraSettings() {
+    api('GET', '/pandora/settings').then((r) => {
+        local.pandora = r;
+        if (view === 'schedule' || view === 'admin') render();
+    }).catch(() => {});
+}
+
 function loadSchedule(force) {
     if (local.schedule && !force) return;
     api('GET', '/settings').then((data) => {
         local.schedule = Object.assign(data, {dirty: false});
-        if (view === 'schedule') render();
+        if (view === 'schedule' || view === 'admin') render();
     }).catch((e) => toast(e.message, true));
 }
 
@@ -440,14 +502,8 @@ function viewSchedule() {
         <button class="icon" data-act="extra-delete" data-arg="${esc(d)}" aria-label="Remove"><i class="bi bi-x-lg"></i></button></div>`).join('') || '<div class="empty">None</div>'}
     </div>
     <form class="d-flex gap-2 mt-2" data-form="extra-day"><input type="date" class="form-control" name="date" required><button class="btn btn-outline-light">Add day off</button></form>
+    <p class="small mt-3" style="color:#5d7589">Radio settings (auto-start, sound quality, explicit songs...) are on the <a href="#admin">Admin</a> screen.</p>
 
-    <h2 class="section">Radio</h2>
-    <div class="list">
-        <label class="row-item"><div class="grow">Start the music when the Pi starts</div>
-            <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-setting="player.autostart" ${settings.player.autostart ? 'checked' : ''}></div></label>
-        <div class="row-item"><div class="grow">Turn off after paused for (minutes, 0 = never)</div>
-            <input type="number" min="0" max="1440" class="form-control form-control-sm" style="width:5.5em" value="${settings.player.autoStopPausedMinutes}" data-setting="player.autoStopPausedMinutes"></div>
-    </div>
     ${local.schedule.dirty ? '<div class="d-grid mt-3"><button class="btn btn-accent" data-act="schedule-save">Save changes</button></div>' : ''}`;
 }
 
@@ -477,6 +533,185 @@ function viewAnnounce() {
     <h2 class="section">Whistle</h2>
     <div class="chips"><button class="chip" data-act="whistle" data-admin><i class="bi bi-bell"></i>Blow whistle now</button></div>
     <p class="small mt-3" style="color:#5d7589">The music pauses while announcements play and resumes after.</p>`;
+}
+
+// ------------------------------------------------------------------ admin screen
+
+const fmtBytes = (n) => n === null || n === undefined ? '?' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' kB';
+function fmtDuration(sec) {
+    if (sec === null || sec === undefined) return '?';
+    const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+    return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m` : Math.round(sec) + 's';
+}
+const ago = (iso) => iso ? fmtDuration((Date.now() - new Date(iso)) / 1000) + ' ago' : 'never';
+const kv = (k, v, cls = '') => `<div class="row-item"><div class="grow">${k}</div><div class="meta text-end ${cls}" style="white-space:normal">${v}</div></div>`;
+
+function loadAdmin() {
+    if (isLocked()) return;
+    // Plain fetch: when locked, show the Unlock banner instead of popping up the password prompt
+    fetch('/api/admin/status').then(async (res) => {
+        if (res.status === 401) return setAdmin({required: true, unlocked: false});
+        if (!res.ok) return;
+        local.admin = await res.json();
+        if (view === 'admin') render();
+    }).catch(() => {});
+    if (!local.changelog) {
+        fetch('/api/admin/changelog').then((r) => r.text()).then((t) => {
+            local.changelog = t;
+            if (view === 'admin') render();
+        }).catch(() => {});
+    }
+}
+setInterval(() => { if (view === 'admin' && !document.hidden) loadAdmin(); }, 10000);
+
+// Just enough Markdown for CHANGELOG.md: headings, bullets (with wrapped lines), bold, code, paragraphs
+function markdown(md) {
+    const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+    const blocks = [];
+    let cur = null;
+    for (const line of md.split('\n')) {
+        if (/^#{1,3} /.test(line)) { cur = null; blocks.push({h: line.replace(/^#+ /, '')}); continue; }
+        if (/^- /.test(line)) { cur = {li: line.slice(2)}; blocks.push(cur); continue; }
+        if (!line.trim()) { cur = null; continue; }
+        if (cur) { cur.li ? cur.li += ' ' + line.trim() : cur.p += ' ' + line.trim(); continue; }
+        cur = {p: line.trim()};
+        blocks.push(cur);
+    }
+    // One <details> per release, the newest open
+    let html = '';
+    let open = false;
+    let first = true;
+    let inList = false;
+    const closeList = () => { if (inList) { html += '</ul>'; inList = false; } };
+    for (const b of blocks) {
+        if (b.h !== undefined) {
+            closeList();
+            if (b.h === 'Changelog') continue;
+            if (open) html += '</div></details>';
+            html += `<details class="release" ${first ? 'open' : ''}><summary>${inline(b.h)}</summary><div class="release-body">`;
+            open = true;
+            first = false;
+        } else if (b.li !== undefined) {
+            if (!inList) { html += '<ul>'; inList = true; }
+            html += `<li>${inline(b.li)}</li>`;
+        } else {
+            closeList();
+            html += `<p>${inline(b.p)}</p>`;
+        }
+    }
+    closeList();
+    if (open) html += '</div></details>';
+    return html;
+}
+
+function viewAdmin() {
+    if (isLocked()) {
+        return `<div class="banner info"><i class="bi bi-lock-fill"></i><div class="flex-grow-1">The Admin screen needs the admin password.</div>
+            <button class="btn btn-sm btn-accent" data-act="unlock">Unlock</button></div>`;
+    }
+    if (!local.schedule) loadSchedule();
+    if (!local.admin) {
+        loadAdmin();
+        return '<div class="empty"><i class="bi bi-arrow-repeat spin"></i></div>';
+    }
+    const a = local.admin;
+    const h = a.health;
+    const v = a.versions || {};
+    const pd = a.pandora;
+    const pl = a.player;
+
+    // Pi health: warnings first
+    const warn = [];
+    if (h.throttled && h.throttled.now.length) warn.push(`<b>Right now:</b> ${esc(h.throttled.now.join(', '))}. ${h.throttled.now.includes('under-voltage') ? 'Use the official power supply: low voltage causes audio dropouts and SD card corruption.' : ''}`);
+    else if (h.throttled && h.throttled.sinceBoot.length) warn.push(`Since the Pi started: ${esc(h.throttled.sinceBoot.join(', '))}. ${h.throttled.sinceBoot.includes('under-voltage') ? 'Check the power supply.' : ''}`);
+    if (h.temperatureC !== null && h.temperatureC >= 75) warn.push(`The Pi is hot (${h.temperatureC} °C). It slows down at 80 °C.`);
+    if (!h.soundCard) warn.push('No sound card found: check /dev/snd is passed to the container and the HiFiBerry overlay is on.');
+    if (h.disk && h.disk.freeBytes < 200e6) warn.push('The SD card is almost full (' + fmtBytes(h.disk.freeBytes) + ' free).');
+    if (pd.lastError && (!pd.lastOk || pd.lastError.at > pd.lastOk.at)) warn.push(`Pandora's last answer was an error: ${esc(pd.lastError.message)}`);
+
+    const power = !h.throttled ? '<span class="meta">not reported</span>' : h.throttled.now.length ? `<span class="text-danger">${esc(h.throttled.now.join(', '))}</span>`
+        : h.throttled.sinceBoot.length ? `<span class="text-warning">OK now; ${esc(h.throttled.sinceBoot.join(', '))} since boot</span>` : '<span class="text-success">OK</span>';
+    const temp = h.temperatureC === null ? '?' : `<span class="${h.temperatureC >= 75 ? 'text-danger' : h.temperatureC >= 65 ? 'text-warning' : ''}">${h.temperatureC} °C</span>`;
+    const problemsOnly = local.adminProblems;
+    const logs = a.logs.filter((l) => !problemsOnly || l.level !== 'info').slice(-50).reverse();
+    const nt = local.nettest;
+
+    return `${warn.length ? `<div class="banner err"><i class="bi bi-exclamation-triangle-fill"></i><div>${warn.join('<br>')}</div></div>` : '<div class="banner info"><i class="bi bi-check-circle-fill text-success"></i><div>No problems found.</div></div>'}
+    ${local.schedule ? `<h2 class="section">Settings</h2>${radioSettings(local.schedule.settings)}
+        ${local.schedule.dirty ? '<div class="d-grid mt-3"><button class="btn btn-accent" data-act="schedule-save">Save changes</button></div>' : ''}` : ''}
+
+    <h2 class="section">Status</h2>
+    <div class="list">
+        ${kv('Music', pl.running ? 'Playing for ' + fmtDuration((Date.now() - new Date(pl.startedAt)) / 1000) : 'Off' + (pl.error ? ': ' + esc(pl.error) : ''))}
+        ${kv('Patiobar running for', fmtDuration(h.uptime.app))}
+        ${kv('Pi running for', fmtDuration(h.uptime.system))}
+        ${kv('Songs / skips since start', `${pl.songs} / ${pl.skips}`)}
+        ${kv('pianobar starts / crashes', `${pl.starts} / <span class="${pl.crashes ? 'text-warning' : ''}">${pl.crashes}</span>`)}
+        ${kv('Warnings / errors logged', `${a.logCounts.warn} / <span class="${a.logCounts.error ? 'text-danger' : ''}">${a.logCounts.error}</span>`)}
+    </div>
+
+    <h2 class="section">Network</h2>
+    <div class="list">
+        ${kv('Pandora', pd.fake ? 'Fake (testing)' : esc(new URL(pd.endpoint).hostname))}
+        ${kv('Last good answer', pd.lastOk ? ago(pd.lastOk.at) + ' (' + pd.lastOk.ms + ' ms)' : 'none yet')}
+        ${kv('Average response', pd.avgMs === null ? '?' : pd.avgMs + ' ms', pd.avgMs > 2000 ? 'text-warning' : '')}
+        ${kv('API calls / errors', `${pd.calls} / <span class="${pd.errors ? 'text-warning' : ''}">${pd.errors}</span>`)}
+        ${pd.lastError ? kv('Last error', `${esc(pd.lastError.message)}<br>${ago(pd.lastError.at)}`, 'text-warning') : ''}
+        ${h.traffic ? kv('Data in / out since start', `${fmtBytes(h.traffic.rxBytes)} / ${fmtBytes(h.traffic.txBytes)}`) : ''}
+        ${h.wifi ? kv('Wi-Fi (' + esc(h.wifi.iface) + ')', `${h.wifi.signalDbm} dBm`, h.wifi.signalDbm < -70 ? 'text-warning' : '') : ''}
+    </div>
+    <div class="d-grid mt-2"><button class="btn btn-outline-light" data-act="nettest"><i class="bi bi-speedometer2"></i> Test connection</button></div>
+    ${nt ? `<div class="list mt-2">${nt.steps.map((st) => kv(`<i class="bi bi-${st.ok ? 'check-circle-fill text-success' : 'x-circle-fill text-danger'}"></i> ${esc(st.name)}`,
+        `${st.ms} ms${st.detail ? '<br>' + esc(st.detail) : ''}`, st.ok ? (st.ms > 1500 ? 'text-warning' : '') : 'text-danger')).join('')}</div>` : ''}
+
+    <h2 class="section">Pi</h2>
+    <div class="list">
+        ${v.hardware ? kv('Hardware', esc(v.hardware)) : ''}
+        ${kv('Power', power)}
+        ${kv('Temperature', temp)}
+        ${kv('Load (1 / 5 / 15 min)', h.load.join(' / ') + ` <span class="meta">(${h.cpus} cores)</span>`)}
+        ${kv('Memory free', fmtBytes(h.memory.freeBytes) + ' of ' + fmtBytes(h.memory.totalBytes) + `<br>Patiobar uses ${fmtBytes(h.memory.appBytes)}`)}
+        ${h.disk ? kv('SD card free', fmtBytes(h.disk.freeBytes) + ' of ' + fmtBytes(h.disk.totalBytes)) : ''}
+        ${kv('Sound card', h.soundCard ? esc(h.soundCard) : '<span class="text-danger">none found</span>')}
+    </div>
+
+    <h2 class="section">Versions</h2>
+    <div class="list">
+        ${kv('Patiobar', esc(v.patiobar || state.version))}
+        ${kv('pianobar', esc(v.pianobar || '?'))}
+        ${kv('Text-to-speech', v.piper ? 'Piper ' + esc(v.piper) + (v.voice ? '<br>' + esc(v.voice) : '') : '?')}
+        ${kv('Node.js', esc(v.node || '?'))}
+        ${kv('System', esc(v.os || '?') + '<br>Linux ' + esc(v.kernel || '?') + ' (' + esc(v.arch || '?') + ')')}
+        ${kv('Admin password / webhook token', (a.security.adminPassword ? 'set' : '<span class="text-warning">not set</span>') + ' / ' + (a.security.webhookToken ? 'set' : 'not set'))}
+    </div>
+
+    <h2 class="section d-flex align-items-center">Recent log
+        <label class="ms-auto d-flex align-items-center gap-1" style="text-transform:none;letter-spacing:0"><input type="checkbox" class="form-check-input m-0" data-act="log-filter" ${problemsOnly ? 'checked' : ''}> Problems only</label></h2>
+    <div class="list log">${logs.map((l) => `<div class="log-line ${l.level}"><span class="log-time">${timeOf(new Date(l.at))}</span> ${esc(l.msg)}</div>`).join('') || '<div class="empty">Nothing logged</div>'}</div>
+
+    <h2 class="section">Changelog</h2>
+    <div class="changelog">${local.changelog ? markdown(local.changelog) : '<div class="empty"><i class="bi bi-arrow-repeat spin"></i></div>'}</div>`;
+}
+
+function radioSettings(settings) {
+    return `<div class="list">
+        <label class="row-item"><div class="grow">Start the music when the Pi starts</div>
+            <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-setting="player.autostart" ${settings.player.autostart ? 'checked' : ''}></div></label>
+        <div class="row-item"><div class="grow">Turn off after paused for (minutes, 0 = never)</div>
+            <input type="number" min="0" max="1440" class="form-control form-control-sm" style="width:5.5em" value="${settings.player.autoStopPausedMinutes}" data-setting="player.autoStopPausedMinutes"></div>
+        <label class="row-item"><div class="grow">Block explicit songs<div class="meta wrap">Pandora's filter, for every device on this account. Saves right away.</div></div>
+            <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-pandora="explicitFilter"
+                ${local.pandora && local.pandora.explicitFilter ? 'checked' : ''} ${local.pandora ? '' : 'disabled'}></div></label>
+        <div class="row-item"><div class="grow">Sound quality</div>
+            ${select('player.audioQuality', settings.player.audioQuality, [['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])}</div>
+        <label class="row-item"><div class="grow">Even out loud and quiet songs<div class="meta wrap">Uses Pandora's loudness data for each song</div></div>
+            <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-setting="player.volumeLevelling" ${settings.player.volumeLevelling ? 'checked' : ''}></div></label>
+        <div class="row-item"><div class="grow">Internet connection<div class="meta wrap">Unreliable: buffers more and retries longer before giving up</div></div>
+            ${select('player.network', settings.player.network, [['normal', 'Normal'], ['unreliable', 'Unreliable']])}</div>
+        <div class="row-item"><div class="grow">Station order</div>
+            ${select('player.stationSort', settings.player.stationSort, [['pandora', 'Pandora\'s'], ['name', 'A to Z']])}</div>
+    </div>
+    <p class="small mt-2" style="color:#5d7589">Saving a new sound quality, evening-out or connection setting restarts the music for a few seconds.</p>`;
 }
 
 // ------------------------------------------------------------------ sheets (dialogs)
@@ -513,22 +748,25 @@ function renderStationSheet(st, details) {
     const thumbs = (items, up) => items.length ? items.map((f) => `
         <div class="row-item"><i class="bi bi-hand-thumbs-${up ? 'up' : 'down'}-fill ${up ? 'text-success' : 'text-danger'}"></i>
             <div class="grow"><div class="name">${esc(f.name)}</div><div class="meta">${esc(f.artist)}</div></div>
-            <button class="icon" data-act="feedback-delete" data-admin data-arg="${esc(f.id)}" data-station="${esc(st.id)}" aria-label="Remove thumb"><i class="bi bi-x-lg"></i></button></div>`).join('')
+            ${st.isShared ? '' : `<button class="icon" data-act="feedback-delete" data-admin data-arg="${esc(f.id)}" data-station="${esc(st.id)}" aria-label="Remove thumb"><i class="bi bi-x-lg"></i></button>`}</div>`).join('')
         : '<div class="empty">None</div>';
     openSheet(st.name, `
     <div class="d-flex gap-2 flex-wrap">
         <button class="btn btn-accent" data-act="play-station" data-arg="${esc(st.id)}"><i class="bi bi-play-fill"></i> Play</button>
         ${st.allowRename ? `<button class="btn btn-outline-light" data-act="station-rename" data-admin data-arg="${esc(st.id)}"><i class="bi bi-pencil"></i> Rename</button>` : ''}
+        ${st.isQuickMix ? '' : `<button class="btn btn-outline-light" data-act="modes" data-arg="${esc(st.id)}"><i class="bi bi-sliders"></i> Mode</button>`}
         ${st.allowDelete ? `<button class="btn btn-outline-danger" data-act="station-delete" data-admin data-arg="${esc(st.id)}"><i class="bi bi-trash"></i> Delete</button>` : ''}
     </div>
+    ${st.isShared ? `<div class="banner info mt-3"><i class="bi bi-people-fill"></i><div class="flex-grow-1">Someone shared this station with you. Make it your own copy to change what it's built from or remove thumbs.</div>
+        <button class="btn btn-sm btn-accent" data-act="station-own" data-admin data-arg="${esc(st.id)}">Make it my own</button></div>` : ''}
     <label class="d-flex align-items-center gap-2 mt-3"><input type="checkbox" class="form-check-input m-0" data-quickmix="${esc(st.id)}" ${st.inQuickMix ? 'checked' : ''}> Include in shuffle (QuickMix)</label>
     <h2 class="section">Built from</h2>
     <div class="list">${d.seeds.map((s) => `
         <div class="row-item"><i class="bi bi-${seedIcon[s.kind] || 'music-note'}"></i>
             <div class="grow"><div class="name">${esc(s.name)}</div>${s.artist ? `<div class="meta">${esc(s.artist)}</div>` : ''}</div>
-            ${d.seeds.length > 1 ? `<button class="icon" data-act="seed-delete" data-admin data-arg="${esc(s.id)}" data-station="${esc(st.id)}" aria-label="Remove"><i class="bi bi-x-lg"></i></button>` : ''}</div>`).join('') || '<div class="empty">None</div>'}
+            ${d.seeds.length > 1 && !st.isShared ? `<button class="icon" data-act="seed-delete" data-admin data-arg="${esc(s.id)}" data-station="${esc(st.id)}" aria-label="Remove"><i class="bi bi-x-lg"></i></button>` : ''}</div>`).join('') || '<div class="empty">None</div>'}
     </div>
-    ${st.allowAddMusic ? `<form class="d-flex gap-2 mt-2" data-form="seed-search" data-station="${esc(st.id)}">
+    ${st.allowAddMusic && !st.isShared ? `<form class="d-flex gap-2 mt-2" data-form="seed-search" data-station="${esc(st.id)}">
         <input type="search" class="form-control" name="q" placeholder="Add an artist or song" required autocomplete="off"><button class="btn btn-outline-light"><i class="bi bi-search"></i></button></form>
         <div id="seed-results"></div>` : ''}
     <h2 class="section">Thumbs up</h2><div class="list">${thumbs(d.thumbsUp, true)}</div>
@@ -570,7 +808,63 @@ function setPath(obj, path, value) {
 
 // ------------------------------------------------------------------ events
 
+const RATE = {love: 1, ban: 2, tired: 3};
 const handlers = {
+    'modes': (b, id) => modesSheet(id),
+    'nettest': async (b) => {
+        b.innerHTML = '<i class="bi bi-arrow-repeat spin"></i> Testing...';
+        const r = await act(b, () => api('POST', '/admin/nettest'));
+        if (r) local.nettest = r;
+        loadAdmin();
+        render();
+    },
+    'log-filter': (b) => {
+        local.adminProblems = b.checked;
+        render();
+    },
+    'mode-set': async (b, modeId) => {
+        const id = b.dataset.station;
+        const r = await act(null, () => api('PUT', '/stations/' + encodeURIComponent(id) + '/mode', {modeId: Number(modeId)}));
+        if (!r) return;
+        const m = r.modes.find((x) => x.active);
+        toast('Mode: ' + (m ? m.name : 'changed'));
+        if (local.mode && local.mode.stationId === id) local.mode.name = m ? m.name : null;
+        closeSheet();
+        render();
+    },
+    'station-own': async (b, id) => {
+        const r = await act(b, () => api('POST', '/stations/' + encodeURIComponent(id) + '/own'), 'It\'s your own station now');
+        if (!r) return;
+        // The new copy has a new id: wait for the updated station list, then show it
+        for (let i = 0; i < 20 && !state.stations.some((x) => x.id === r.id); i++) await new Promise((ok) => setTimeout(ok, 150));
+        stationSheet(r.id);
+    },
+    'shared-open': () => {
+        openSheet('Add a shared station', `<form data-form="shared">
+            <p class="small" style="color:#9fb3c4">Paste a Pandora station link someone shared (from Share → Copy link), or the long number at the end of it.</p>
+            <input type="text" class="form-control mb-2" name="link" placeholder="https://www.pandora.com/station/play/..." required inputmode="url">
+            <div class="d-grid"><button class="btn btn-accent">Add station</button></div></form>`);
+        setTimeout(() => $('#sheet input').focus(), 50);
+    },
+    'history-rate-open': (b, at) => {
+        const h = local.history.find((x) => x.at === at);
+        if (!h) return;
+        openSheet(h.title, `<div class="meta mb-3">${esc(h.artist)} &middot; ${esc(h.station)}</div>
+            <div class="d-grid gap-2">
+                <button class="btn btn-outline-light" data-act="history-rate" data-arg="love" data-at="${esc(at)}"><i class="bi bi-hand-thumbs-up-fill text-success"></i> Thumbs up</button>
+                <button class="btn btn-outline-light" data-act="history-rate" data-arg="ban" data-at="${esc(at)}"><i class="bi bi-hand-thumbs-down-fill text-danger"></i> Thumbs down (never play it on this station)</button>
+                <button class="btn btn-outline-light" data-act="history-rate" data-arg="tired" data-at="${esc(at)}"><i class="bi bi-moon-stars"></i> Tired of it (not for a month)</button>
+            </div>`);
+    },
+    'history-rate': async (b, action) => {
+        const at = b.dataset.at;
+        const ok = await act(b, () => api('POST', '/history/rate', {at, action}), {love: 'Thumbs up', ban: 'Thumbs down', tired: 'Won\'t play for a month'}[action]);
+        if (!ok) return;
+        const h = local.history.find((x) => x.at === at);
+        if (h) h.rating = RATE[action];
+        closeSheet();
+        render();
+    },
     'unlock': () => unlock(),
     'unlock-close': () => $('#unlock').close(),
     'lock': () => (isLocked() ? unlock() : lockAgain()),
@@ -681,6 +975,14 @@ document.addEventListener('submit', async (e) => {
         case 'unlock':
             await submitUnlock(form);
             break;
+        case 'shared': {
+            const r = await act(button, () => api('POST', '/stations', {shared: String(data.get('link')).trim()}));
+            if (r) {
+                toast('Added ' + r.name);
+                closeSheet();
+            }
+            break;
+        }
         case 'search': {
             const q = String(data.get('q')).trim();
             if (!q) return;
@@ -740,6 +1042,15 @@ document.addEventListener('change', (e) => {
             .then((ok) => { if (ok === undefined) t.checked = !t.checked; });
         return;
     }
+    if (t.dataset.pandora === 'explicitFilter') {
+        const on = t.checked;
+        act(t, () => api('PUT', '/pandora/settings', {explicitFilter: on}), on ? 'Explicit songs blocked' : 'Explicit songs allowed')
+            .then((r) => {
+                if (r) local.pandora = r;
+                else t.checked = !on;
+            });
+        return;
+    }
     if (!local.schedule) return;
     if (t.dataset.sched) {
         const i = +t.dataset.i;
@@ -752,7 +1063,7 @@ document.addEventListener('change', (e) => {
             s.holidays.skip = [...skip];
         });
     } else if (t.dataset.setting) {
-        const value = t.type === 'checkbox' ? t.checked : +t.value;
+        const value = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' ? t.value : +t.value;
         if (t.dataset.autosave) {
             setPath(local.schedule.settings, t.dataset.setting, value);
             saveSettings(null, true);
@@ -776,6 +1087,8 @@ function route() {
     view = VIEWS[next] ? next : 'playing';
     if (view === 'history') local.history = null; // reload on visit
     if (view === 'schedule' && local.schedule && !local.schedule.dirty) loadSchedule(true);
+    if (view === 'schedule' || view === 'admin') loadPandoraSettings();
+    if (view === 'admin') loadAdmin();
     window.scrollTo(0, 0);
     render();
 }

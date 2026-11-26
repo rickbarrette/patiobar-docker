@@ -21,7 +21,13 @@ function defaultSettings() {
         holidays: {skip: DEFAULT_SKIP.slice(), extra: []},
         whistle: {volume: 90},
         announce: {volume: 80, chime: true, presets: ['Customer at the front desk', 'Phone call, line one']},
-        player: {autostart: true, autoStopPausedMinutes: 30, lastStationId: null}
+        player: {
+            autostart: true, autoStopPausedMinutes: 30, lastStationId: null,
+            audioQuality: process.env.PANDORA_AUDIO_QUALITY || 'high',
+            volumeLevelling: true,      // pianobar gain_mul 1 (Pandora's per-song gain) or 0
+            stationSort: 'pandora',     // or 'name'
+            network: 'normal'           // or 'unreliable': bigger buffer, more retries
+        }
     };
 }
 
@@ -78,6 +84,11 @@ function validateSettings(input, defaults = defaultSettings()) {
     out.player.autostart = p.autostart !== false;
     out.player.autoStopPausedMinutes = Number.isFinite(+p.autoStopPausedMinutes) ? Math.max(0, Math.round(+p.autoStopPausedMinutes)) : 30;
     out.player.lastStationId = p.lastStationId ? String(p.lastStationId) : null;
+    const pick = (v, allowed, d) => (allowed.includes(v) ? v : d);
+    out.player.audioQuality = pick(p.audioQuality, ['low', 'medium', 'high'], defaults.player.audioQuality);
+    out.player.volumeLevelling = p.volumeLevelling !== false;
+    out.player.stationSort = pick(p.stationSort, ['pandora', 'name'], 'pandora');
+    out.player.network = pick(p.network, ['normal', 'unreliable'], 'normal');
     return out;
 }
 
@@ -107,6 +118,15 @@ class Store {
         this.history.unshift(entry);
         this.history.length = Math.min(this.history.length, max);
         writeJson(this.historyFile, this.history);
+    }
+
+    markSkipped(title, artist, played) {
+        const item = this.history.slice(0, 3).find((h) => h.title === title && h.artist === artist);
+        if (!item) return null;
+        item.skipped = true;
+        item.played = played;
+        writeJson(this.historyFile, this.history);
+        return item;
     }
 
     rateHistory(title, artist, rating) {

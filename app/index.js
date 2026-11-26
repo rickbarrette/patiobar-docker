@@ -8,22 +8,28 @@ const fs = require('fs');
 const {Server} = require('socket.io');
 
 const {Pianobar, parseEventFields} = require('./lib/pianobar');
-const {Pandora} = require('./lib/pandora');
+const {Pandora, sharedStationId} = require('./lib/pandora');
 const {Audio} = require('./lib/audio');
 const {Announcer} = require('./lib/announcer');
 const {Scheduler, upcoming} = require('./lib/scheduler');
 const {Store} = require('./lib/store');
 const {holidaysFor} = require('./lib/holidays');
+const diag = require('./lib/diagnostics');
 const {hooksRouter} = require('./lib/hooks');
 const {Admin} = require('./lib/admin');
 
 const env = process.env;
 const stamp = () => new Date().toLocaleString('sv-SE').replace(' ', 'T');
-const log = {
+// Everything logged is also kept (last 200 lines) for the Admin screen
+const logBuffer = new diag.LogBuffer();
+const log = logBuffer.wrap({
     info: (...a) => console.log(stamp(), ...a),
     warn: (...a) => console.warn(stamp(), 'WARN', ...a),
     error: (...a) => console.error(stamp(), 'ERROR', ...a)
-};
+});
+const callStats = new diag.CallStats();
+const stats = {songs: 0, skips: 0, starts: 0, crashes: 0};
+let versionInfo = null;
 
 const fake = env.FAKE_PANDORA === 'true';
 const config = {
@@ -55,7 +61,8 @@ const admin = new Admin({password: config.adminPassword, token: config.webhookTo
 const pandora = new Pandora({
     username: config.user,
     password: config.password,
-    endpoint: fake ? 'http://127.0.0.1/services/json/' : undefined
+    endpoint: fake ? 'http://127.0.0.1/services/json/' : undefined,
+    onCall: (c) => callStats.record(c)
 });
 const configHome = env.XDG_CONFIG_HOME || path.join(env.HOME, '.config');
 const pianobar = new Pianobar({
@@ -85,6 +92,15 @@ function currentStation() {
     return name ? {id: s ? s.id : null, name} : null;
 }
 
+// QuickMix first, then Pandora's order or by name
+function sortedStations() {
+    const list = stations.slice();
+    if (store.settings.player.stationSort === 'name') {
+        list.sort((a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: 'base', numeric: true}));
+    }
+    return list.sort((a, b) => (b.isQuickMix ? 1 : 0) - (a.isQuickMix ? 1 : 0));
+}
+
 function snapshot() {
     const quickMix = stations.find((s) => s.isQuickMix);
     const p = pianobar.state;
@@ -97,12 +113,13 @@ function snapshot() {
             paused: p.paused,
             song: p.song,
             station: currentStation(),
+            startedAt: p.running ? pianobar.startedAt : null,
             error: p.error,
             message: p.message
         },
         time: p.time,
         volume,
-        stations: stations.map((s) => ({
+        stations: sortedStations().map((s) => ({
             id: s.id,
             name: s.name,
             art: s.art,
@@ -110,7 +127,8 @@ function snapshot() {
             inQuickMix: !!quickMix && quickMix.quickMixIds.includes(s.id),
             allowDelete: s.allowDelete,
             allowRename: s.allowRename,
-            allowAddMusic: s.allowAddMusic
+            allowAddMusic: s.allowAddMusic,
+            isShared: s.isShared
         })),
         pandoraError,
         announcing: announcer.current,
@@ -158,6 +176,15 @@ pianobar.on('song', (song) => {
 
 pianobar.on('feedback', (name, fields) => {
     store.rateHistory(fields.title, fields.artist, name === 'songlove' ? 1 : name === 'songban' ? 2 : 3);
+});
+
+pianobar.on('song', () => { stats.songs++; });
+pianobar.on('exit', ({unexpected}) => { if (unexpected) stats.crashes++; });
+
+pianobar.on('skipped', ({title, artist, played}) => {
+    stats.skips++;
+    const item = store.markSkipped(title, artist, played);
+    if (item) io.emit('history-update', item);
 });
 
 pianobar.on('stations', async (name) => {
@@ -208,7 +235,20 @@ function startPlayer(stationId) {
     const id = [stationId, store.settings.player.lastStationId, config.defaultStation].find(ok) || null;
     const station = stations.find((s) => s.id === id);
     pianobar.wantStation = station ? station.name : null;
-    pianobar.start({user: config.user, password: config.password, quality: config.quality, stationId: id});
+    stats.starts++;
+    pianobar.start({user: config.user, password: config.password, stationId: id, ...playerConfig()});
+}
+
+// pianobar settings from the Admin screen
+function playerConfig(player = store.settings.player) {
+    const shaky = player.network === 'unreliable';
+    return {
+        quality: player.audioQuality,
+        gainMul: player.volumeLevelling ? 1 : 0,
+        bufferSeconds: shaky ? 20 : 5,
+        maxRetry: shaky ? 8 : 3,
+        timeoutSeconds: shaky ? 60 : 30
+    };
 }
 
 // For the schedule, auto-start and crash recovery: log instead of throwing
@@ -313,6 +353,34 @@ api.post('/admin/login', (req, res) => {
     res.json({required: admin.required, unlocked: true});
 });
 
+// Admin screen: diagnostics and the changelog
+api.get('/admin/status', locked, (req, res) => {
+    res.json({
+        versions: versionInfo,
+        health: diag.health({dataDir: config.dataDir}),
+        pandora: Object.assign(callStats.toJSON(), {endpoint: pandora.endpoint, fake}),
+        player: Object.assign({}, stats, {running: pianobar.state.running, startedAt: pianobar.state.running ? pianobar.startedAt : null, error: pianobar.state.error}),
+        security: {adminPassword: admin.required, webhookToken: !!config.webhookToken},
+        logs: logBuffer.lines.slice(-80),
+        logCounts: logBuffer.counts,
+        now: new Date().toISOString()
+    });
+});
+
+api.post('/admin/nettest', locked, async (req, res) => {
+    const result = await diag.netTest({
+        endpoint: pandora.endpoint,
+        apiCall: async () => (await pandora.stations()).length
+    });
+    log.info('Connection test: ' + result.steps.map((s) => s.name + ' ' + (s.ok ? s.ms + ' ms' : 'FAILED (' + s.detail + ')')).join(', '));
+    res.json(result);
+});
+
+api.get('/admin/changelog', (req, res) => {
+    const file = [path.join(__dirname, 'CHANGELOG.md'), path.join(__dirname, '..', 'CHANGELOG.md')].find((f) => fs.existsSync(f));
+    res.type('text/plain').send(file ? fs.readFileSync(file, 'utf8') : 'No changelog in this build.');
+});
+
 api.post('/admin/logout', (req, res) => {
     res.set('Set-Cookie', admin.logoutCookie());
     res.json({required: admin.required, unlocked: !admin.required});
@@ -373,7 +441,15 @@ api.post('/stations/:id/play', async (req, res) => {
 });
 
 api.post('/stations', locked, async (req, res) => {
-    const {musicToken, fromCurrent} = req.body;
+    const {musicToken, fromCurrent, shared} = req.body;
+    if (shared) {
+        const id = sharedStationId(shared);
+        if (!id) throw httpError(400, 'Paste a Pandora station link, or the long number from one');
+        const station = await pandora.createStation(id);
+        log.info('Added shared station ' + station.name);
+        await afterStationChange(station.id);
+        return res.json(station);
+    }
     if (fromCurrent) {
         if (!pianobar.state.song) throw httpError(409, 'Nothing is playing');
         pendingCreate = new Set(stations.map((s) => s.id));
@@ -392,8 +468,43 @@ function stationById(id) {
     return s;
 }
 
-api.patch('/stations/:id', locked, async (req, res) => {
+// Shared stations become your own copy before they're changed (pianobar does the same)
+async function ownStation(s) {
+    if (!s.isShared) return s;
+    const own = await pandora.transformShared(s.token);
+    log.info('Made shared station ' + s.name + ' your own');
+    await refreshStations();
+    return stations.find((st) => st.id === own.id) || Object.assign({}, s, own, {isShared: false});
+}
+
+api.post('/stations/:id/own', locked, async (req, res) => {
+    const own = await ownStation(stationById(req.params.id));
+    const current = currentStation();
+    if (pianobar.state.running && current && current.name === own.name) await afterStationChange(own.id);
+    res.json({id: own.id, name: own.name});
+});
+
+api.get('/stations/:id/modes', async (req, res) => {
     const s = stationById(req.params.id);
+    if (s.isQuickMix) throw httpError(409, 'QuickMix has no modes');
+    res.json(await pandora.stationModes(s.id));
+});
+
+// Open to everyone, like switching stations. Restarts the current station so the new mode plays now.
+api.put('/stations/:id/mode', async (req, res) => {
+    const s = stationById(req.params.id);
+    if (s.isQuickMix) throw httpError(409, 'QuickMix has no modes');
+    if (!Number.isFinite(Number(req.body.modeId))) throw httpError(400, 'modeId is required');
+    const result = await pandora.setStationMode(s.id, req.body.modeId);
+    const mode = result.modes.find((m) => m.active);
+    log.info('Station ' + s.name + ': mode ' + (mode ? mode.name : req.body.modeId));
+    const current = currentStation();
+    if (pianobar.state.running && current && current.id === s.id) await restartPlayer(s.id);
+    res.json(result);
+});
+
+api.patch('/stations/:id', locked, async (req, res) => {
+    const s = await ownStation(stationById(req.params.id));
     const name = String(req.body.name || '').trim();
     if (!name) throw httpError(400, 'Name is required');
     await pandora.renameStation(s.token, name.slice(0, 100));
@@ -414,7 +525,7 @@ api.get('/stations/:id/details', async (req, res) => {
 });
 
 api.post('/stations/:id/seeds', locked, async (req, res) => {
-    const s = stationById(req.params.id);
+    const s = await ownStation(stationById(req.params.id));
     if (!req.body.musicToken) throw httpError(400, 'musicToken is required');
     await pandora.addMusic(s.token, String(req.body.musicToken));
     res.json(await pandora.stationDetails(s.token));
@@ -435,6 +546,28 @@ api.put('/quickmix', locked, async (req, res) => {
     if (!ids) throw httpError(400, 'ids must be a list');
     await pandora.setQuickMix(ids);
     await refreshStations();
+    res.json({ok: true});
+});
+
+// Pandora account settings (the explicit filter applies to every device on the account)
+api.get('/pandora/settings', async (req, res) => res.json(await pandora.getSettings()));
+
+api.put('/pandora/settings', locked, async (req, res) => {
+    if (typeof req.body.explicitFilter !== 'boolean') throw httpError(400, 'explicitFilter must be true or false');
+    const result = await pandora.setExplicitFilter(req.body.explicitFilter);
+    log.info('Explicit content filter ' + (result.explicitFilter ? 'on' : 'off'));
+    res.json(result);
+});
+
+// Rate a song that already finished: pianobar remembers the last 20 since it started
+api.post('/history/rate', locked, async (req, res) => {
+    const action = String(req.body.action || '');
+    if (!['love', 'ban', 'tired'].includes(action)) throw httpError(400, 'action must be love, ban or tired');
+    const item = store.history.find((h) => h.at === req.body.at);
+    if (!item) throw httpError(404, 'That song isn\'t in the history');
+    if (!pianobar.state.running) throw httpError(409, 'Turn the radio on to rate earlier songs');
+    const ok = await pianobar.rateFromHistory(item, action);
+    if (!ok) throw httpError(409, 'Pandora only remembers the last 20 songs since the radio started');
     res.json({ok: true});
 });
 
@@ -459,12 +592,20 @@ api.get('/settings', (req, res) => {
     });
 });
 
-api.put('/settings', locked, (req, res) => {
+api.put('/settings', locked, async (req, res) => {
+    const before = JSON.stringify(playerConfig());
+    const sortBefore = store.settings.player.stationSort;
     try {
         store.saveSettings(req.body);
     } catch (err) {
         throw httpError(400, err.message);
     }
+    if (JSON.stringify(playerConfig()) !== before && pianobar.state.running) {
+        log.info('Radio settings changed: restarting pianobar');
+        const current = currentStation();
+        await restartPlayer(current && current.id);
+    }
+    if (store.settings.player.stationSort !== sortBefore) broadcast();
     res.json({settings: store.settings, upcoming: upcoming(store.settings, new Date(), 8)});
 });
 
@@ -541,6 +682,7 @@ io.on('connection', (socket) => {
 // ---------------------------------------------------------------- start
 
 async function main() {
+    diag.versions({appVersion: config.version}).then((v) => { versionInfo = v; });
     try {
         volume = await audio.getVolume();
     } catch (err) {

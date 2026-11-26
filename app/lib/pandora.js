@@ -48,9 +48,30 @@ const ERRORS = {
     13: 'Pandora is not available in this country'
 };
 
+// "https://www.pandora.com/station/play/4140887226046488946", "sh4140887226046488946" or the bare number
+function sharedStationId(text) {
+    const m = String(text).match(/(?:^|[^\d])(?:sh)?(\d{6,25})(?:[^\d]|$)/);
+    return m ? m[1] : null;
+}
+
+function modesOf(r) {
+    const current = r.currentModeId;
+    return {
+        current,
+        modes: (r.availableModes || []).map((m) => ({
+            id: m.modeId,
+            name: m.modeName,
+            description: m.modeDescription || '',
+            active: m.modeId === current || !!m.active,
+            takeover: !!m.isTakeoverMode
+        }))
+    };
+}
+
 class Pandora {
-    constructor({username, password, endpoint = ENDPOINT, fetchImpl = fetch, now = () => Date.now()}) {
+    constructor({username, password, endpoint = ENDPOINT, fetchImpl = fetch, now = () => Date.now(), onCall = null}) {
         this.endpoint = endpoint;
+        this.onCall = onCall; // ({method, ok, ms, error}) after each API call, for the Admin screen
         this.username = username;
         this.password = password;
         this.fetch = fetchImpl;
@@ -120,6 +141,18 @@ class Pandora {
 
     // An authenticated call; logs in first, and once more if the session expired
     async call(method, body = {}) {
+        const t0 = Date.now();
+        try {
+            const result = await this.callOnce(method, body);
+            if (this.onCall) this.onCall({method, ok: true, ms: Date.now() - t0});
+            return result;
+        } catch (err) {
+            if (this.onCall) this.onCall({method, ok: false, ms: Date.now() - t0, error: err.message});
+            throw err;
+        }
+    }
+
+    async callOnce(method, body) {
         await this.ensureLogin();
         const send = () => this.post(method, Object.assign({}, body, {
             userAuthToken: this.session.userAuthToken,
@@ -146,8 +179,24 @@ class Pandora {
             quickMixIds: s.quickMixStationIds || [],
             allowDelete: s.allowDelete !== false,
             allowRename: s.allowRename !== false,
-            allowAddMusic: s.allowAddMusic !== false
+            allowAddMusic: s.allowAddMusic !== false,
+            isShared: !!s.isShared
         }));
+    }
+
+    // A station someone shared has to become your own copy before you can change it
+    async transformShared(stationToken) {
+        const s = await this.call('station.transformSharedStation', {stationToken});
+        return {id: s.stationId, token: s.stationToken, name: s.stationName};
+    }
+
+    // Station modes (My Station, Crowd Faves, Deep Cuts, Discovery, ...): what pianobar's "=" menu offers
+    async stationModes(stationId) {
+        return modesOf(await this.call('interactiveradio.v1.getAvailableModesSimple', {stationId}));
+    }
+
+    async setStationMode(stationId, modeId) {
+        return modesOf(await this.call('interactiveradio.v1.setAndGetAvailableModes', {stationId, modeId: Number(modeId)}));
     }
 
     async search(text) {
@@ -174,6 +223,21 @@ class Pandora {
 
     renameStation(stationToken, stationName) {
         return this.call('station.renameStation', {stationToken, stationName});
+    }
+
+    // Account settings (pianobar's "$"): only the explicit content filter is used
+    async getSettings() {
+        const r = await this.call('user.getSettings');
+        return {explicitFilter: !!r.isExplicitContentFilterEnabled};
+    }
+
+    async setExplicitFilter(on) {
+        await this.call('user.changeSettings', {
+            currentUsername: this.username,
+            currentPassword: this.password,
+            isExplicitContentFilterEnabled: !!on
+        });
+        return this.getSettings();
     }
 
     async genres() {
@@ -223,4 +287,4 @@ class Pandora {
     }
 }
 
-module.exports = {Pandora, PandoraError, encrypt, decrypt};
+module.exports = {Pandora, PandoraError, encrypt, decrypt, sharedStationId};

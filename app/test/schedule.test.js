@@ -72,3 +72,17 @@ test('settings validation rejects bad input with a readable message', () => {
     assert.strictEqual(clean.whistle.volume, 100);
     assert.deepStrictEqual(clean.holidays.extra, ['2026-12-24']);
 });
+
+test('radio settings: defaults, allowed values and fallbacks', () => {
+    const d = defaultSettings();
+    assert.strictEqual(d.player.volumeLevelling, true);
+    assert.strictEqual(d.player.stationSort, 'pandora');
+    assert.strictEqual(d.player.network, 'normal');
+    const ok = validateSettings({...d, player: {...d.player, audioQuality: 'low', volumeLevelling: false, stationSort: 'name', network: 'unreliable'}});
+    assert.deepStrictEqual([ok.player.audioQuality, ok.player.volumeLevelling, ok.player.stationSort, ok.player.network], ['low', false, 'name', 'unreliable']);
+    const bad = validateSettings({...d, player: {...d.player, audioQuality: 'ultra', stationSort: 'random', network: 'fast'}});
+    assert.deepStrictEqual([bad.player.audioQuality, bad.player.stationSort, bad.player.network], [d.player.audioQuality, 'pandora', 'normal']);
+    // Settings saved before these existed load with the defaults
+    const old = validateSettings({...d, player: {autostart: true, autoStopPausedMinutes: 30, lastStationId: null}});
+    assert.strictEqual(old.player.volumeLevelling, true);
+});

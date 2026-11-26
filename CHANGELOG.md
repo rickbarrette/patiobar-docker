@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.11.9
 
 - **Fixed**: the Home Assistant switch said "Failed to turn on/off". Its RESTful switch sends `ON`/`OFF` with no
   content type, and `/hook` ignored untyped bodies. They're read as text now. The package in

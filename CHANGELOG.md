@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.11.7
 
 - **HTTPS**: the remote is served at a real name on your domain (`RADIO_HOST`) with a Let's Encrypt certificate
   that Traefik gets through a DNS challenge at Name.com. Plain HTTP redirects there, except `/hook` and `/api`,

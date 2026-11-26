@@ -502,7 +502,6 @@ function viewSchedule() {
         <button class="icon" data-act="extra-delete" data-arg="${esc(d)}" aria-label="Remove"><i class="bi bi-x-lg"></i></button></div>`).join('') || '<div class="empty">None</div>'}
     </div>
     <form class="d-flex gap-2 mt-2" data-form="extra-day"><input type="date" class="form-control" name="date" required><button class="btn btn-outline-light">Add day off</button></form>
-    <p class="small mt-3" style="color:#5d7589">Radio settings (auto-start, sound quality, explicit songs...) are on the <a href="#admin">Admin</a> screen.</p>
 
     ${local.schedule.dirty ? '<div class="d-grid mt-3"><button class="btn btn-accent" data-act="schedule-save">Save changes</button></div>' : ''}`;
 }

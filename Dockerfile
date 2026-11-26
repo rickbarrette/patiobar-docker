@@ -5,7 +5,8 @@
 FROM debian:trixie-slim AS piper
 ARG TARGETARCH
 ARG PIPER_RELEASE=2023.11.14-2
-ARG PIPER_VOICE=en/en_US/lessac/medium/en_US-lessac-medium
+# en_US-ljspeech: trained on the public-domain LJ Speech dataset (the lessac voices are research-only)
+ARG PIPER_VOICE=en/en_US/ljspeech/medium/en_US-ljspeech-medium
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN set -eux; \
     case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; arm) arch=armv7l ;; *) echo "no piper for $TARGETARCH"; exit 1 ;; esac; \
@@ -34,7 +35,7 @@ ENV NODE_ENV=production \
     PIPER_BIN=/opt/piper/piper \
     PIPER_VOICE=/opt/piper/voice.onnx \
     PIPER_RELEASE=$PIPER_RELEASE \
-    PIPER_VOICE_NAME=en_US-lessac-medium
+    PIPER_VOICE_NAME=en_US-ljspeech-medium
 
 WORKDIR /app
 COPY app/package.json app/package-lock.json ./
@@ -44,13 +45,15 @@ COPY app/ ./
 COPY sounds/ ./sounds/
 COPY dev/ /dev-tools/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint
-COPY VERSION CHANGELOG.md ./
+COPY VERSION CHANGELOG.md LICENSE ./
 RUN ln -s /app/bin/whistle /usr/local/bin/whistle && ln -s /app/bin/announce /usr/local/bin/announce
 
 # Settings, play history, station list and pianobar's state survive container rebuilds
 VOLUME /data
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+# Tolerant on purpose: Traefik stops routing to an unhealthy container, and speech synthesis can stall a Pi
+# for a while, so it takes about 2.5 minutes of failures to mark it unhealthy
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=5 \
   CMD curl -sf -o /dev/null "http://127.0.0.1:${PORT}/api/state" || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint"]

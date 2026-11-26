@@ -16,7 +16,7 @@ whistle that marks the work day and spoken announcements over the speakers.
 - **Deployment**: one Docker image (`barrettefab/patiobar`), run as a Portainer stack with Traefik in front, so a
   dead SD card means: flash, set up the host, deploy the stack.
 
-Host: `ubuntu@radio`, 192.168.0.2 on the shop network. Web remote: `https://<RADIO_HOST>/`; <http://radio/> and <http://192.168.0.2/> redirect there (see [HTTPS](#https)).
+Host: `ubuntu@radio`, 192.168.0.2 on the shop network. Web remote: <http://radio/> or <http://192.168.0.2/>, or over [HTTPS](#https) when that's set up.
 
 ## Rebuilding the Pi
 
@@ -72,11 +72,11 @@ In Portainer: **Environments → Add environment → Docker Standalone → Agent
 In Portainer, on the radio environment: **Stacks → Add stack → Repository**:
 
 - Repository URL: `https://gitea.rickbarrette.org/ricky/patiobar`, reference `refs/heads/master`
-- Compose path: `docker-compose.yml`
-- Environment variables: at least `PANDORA_USER`, `PANDORA_PASSWORD`, and the HTTPS ones (`RADIO_HOST`,
-  `ACME_EMAIL`, `NAMECOM_USERNAME`, `NAMECOM_API_TOKEN`; see [HTTPS](#https))
+- Compose path: `docker-compose.yml` (plain HTTP), or `docker-compose.https.yml` for [HTTPS](#https)
+- Environment variables: at least `PANDORA_USER` and `PANDORA_PASSWORD` (see below), plus the HTTPS ones if you
+  use that file
 
-Deploy. Traefik answers on ports 80 and 443 and the music starts on its own.
+Deploy. Traefik answers on port 80 (and 443 with HTTPS) and the music starts on its own.
 
 Without Portainer, the same thing from a checkout on the Pi: `cp .env.example .env`, fill it in,
 `docker compose up -d`.
@@ -106,9 +106,9 @@ volume with the play history and pianobar's state, so it survives redeploys and 
 
 ## Using it
 
-- **Install it on a phone**: open <http://radio/> (it redirects to the HTTPS name) and
+- **Install it on a phone**: open <http://radio/> (with [HTTPS](#https) set up, it redirects to the HTTPS name) and
   - iPhone (Safari): Share → *Add to Home Screen*. It opens full screen like an app.
-  - Android (Chrome): ⋮ → *Install app* (or *Add to Home screen*). It installs as a real app over HTTPS.
+  - Android (Chrome): ⋮ → *Install app* over HTTPS. Over plain HTTP, *Add to Home screen* only makes a shortcut.
 - **Playing**: play/pause, skip, thumbs up/down, tired of it (not for a month), volume (drives the amp), why this
   song, up next, bookmark, start a station from this song or artist, turn the radio on/off, blow the whistle, and
   the station's **mode**: Pandora's My Station, Crowd Faves, Deep Cuts, Discovery, Newly Released, Artist Only and
@@ -162,8 +162,9 @@ The schedule and `docker exec patiobar whistle` / `announce` aren't affected. Ho
 music hooks stay open, and the whistle and announce hooks need `WEBHOOK_TOKEN` once an admin password is set.
 Other systems calling `/api` (e.g. announcing from Redmine) send `Authorization: Bearer <WEBHOOK_TOKEN>`.
 
-The remote itself is HTTPS-only, so the password and cookie are encrypted on the shop Wi-Fi. `/hook` and `/api`
-still answer on plain HTTP for Home Assistant and scripts, so a `WEBHOOK_TOKEN` sent there is not encrypted.
+Over plain HTTP the password crosses the shop Wi-Fi unencrypted. That's enough to keep coworkers from fiddling,
+but it isn't real security. With [HTTPS](#https) the remote's password and cookie are encrypted; `/hook` and `/api`
+still answer on plain HTTP for Home Assistant and scripts, so a `WEBHOOK_TOKEN` sent there is not.
 
 ## Home Assistant
 
@@ -217,8 +218,10 @@ Quick test from any computer: `curl -H "Authorization: Bearer <token>" -d ON htt
 
 ## HTTPS
 
-Android only installs a real app (and Chrome only allows the offline cache) over HTTPS, and no certificate
-authority signs a bare `radio` or `radio.lan`, so the remote lives at a real name on your own domain:
+Optional. Android only installs a real app (and Chrome only allows the offline cache) over HTTPS. No certificate
+authority signs a bare `radio` or `radio.lan`, so the remote lives at a real name on your own domain. To set it up,
+use `docker-compose.https.yml` as the stack's compose path instead of `docker-compose.yml`. It runs the same
+services, so keep the stack's name and the play history and settings carry over.
 
 1. At the DNS host, add a **public** A record: `radio.<your domain>` → `192.168.0.2`. It's a private address,
    so it's useless from the internet, but every device on the shop network (and on a VPN that routes
@@ -229,7 +232,7 @@ authority signs a bare `radio` or `radio.lan`, so the remote lives at a real nam
 3. Set the stack variables: `RADIO_HOST` (the name), `ACME_EMAIL` (Let's Encrypt's expiry notices),
    `NAMECOM_USERNAME` and `NAMECOM_API_TOKEN` (name.com: Account → Security → API Token Management; the
    production token, not the test one). For another DNS host, change `dnschallenge.provider` in
-   docker-compose.yml and its variables (see Traefik's list of DNS providers).
+   docker-compose.https.yml and its variables (see Traefik's list of DNS providers).
 
 Plain HTTP on any name redirects to `https://<RADIO_HOST>/`, except `/hook` and `/api`, which keep answering on
 HTTP so Home Assistant and scripts don't need to change.

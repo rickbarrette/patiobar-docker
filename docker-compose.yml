@@ -1,7 +1,7 @@
 # Portainer stack (or `docker compose up -d` with a .env file next to this one).
-# Set PANDORA_USER, PANDORA_PASSWORD and the HTTPS variables (RADIO_HOST, ACME_EMAIL, NAMECOM_USERNAME,
-# NAMECOM_API_TOKEN) in Portainer's stack environment variables; see .env.example.
+# Set PANDORA_USER and PANDORA_PASSWORD in Portainer's stack environment variables; see .env.example.
 # Everything else (schedule, whistle, announcements) is set in the web remote.
+# This serves plain HTTP. For HTTPS use docker-compose.https.yml instead (see HTTPS in the README).
 services:
   traefik:
     image: traefik:v3
@@ -10,25 +10,14 @@ services:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
       - --entrypoints.web.address=:80
-      - --entrypoints.websecure.address=:443
-      # Let's Encrypt through a DNS challenge at Name.com, so the Pi never has to be reachable from the internet
-      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}
-      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
-      - --certificatesresolvers.le.acme.dnschallenge.provider=namedotcom
-      - --certificatesresolvers.le.acme.dnschallenge.resolvers=1.1.1.1:53,8.8.8.8:53
       # Dashboard at http://<pi>:8080 (no login; shop LAN only)
       - --api.dashboard=true
       - --api.insecure=true
-    environment:
-      NAMECOM_USERNAME: ${NAMECOM_USERNAME:?set NAMECOM_USERNAME}
-      NAMECOM_API_TOKEN: ${NAMECOM_API_TOKEN:?set NAMECOM_API_TOKEN}
     ports:
       - 80:80
-      - 443:443
       - 8080:8080
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - letsencrypt:/letsencrypt
 
   patiobar:
     image: barrettefab/patiobar:${PATIOBAR_TAG:-latest}
@@ -48,23 +37,9 @@ services:
     labels:
       traefik.enable: "true"
       traefik.http.services.patiobar.loadbalancer.server.port: "3000"
-      # The remote: https://${RADIO_HOST}/ (a public A record pointing at the Pi's LAN address)
-      traefik.http.routers.patiobar.rule: Host(`${RADIO_HOST:?set RADIO_HOST}`)
-      traefik.http.routers.patiobar.entrypoints: websecure
-      traefik.http.routers.patiobar.tls.certresolver: le
-      # Home Assistant and scripts keep using plain http://192.168.0.2/hook/... and /api/... (a redirect would
-      # turn their POSTs into GETs)
-      traefik.http.routers.patiobar-hook.rule: PathPrefix(`/hook`) || PathPrefix(`/api`)
-      traefik.http.routers.patiobar-hook.entrypoints: web
-      traefik.http.routers.patiobar-hook.priority: "100"
-      # Everything else on http (http://radio/, http://192.168.0.2/) is sent to the HTTPS name
-      traefik.http.routers.patiobar-http.rule: PathPrefix(`/`)
-      traefik.http.routers.patiobar-http.entrypoints: web
-      traefik.http.routers.patiobar-http.priority: "1"
-      traefik.http.routers.patiobar-http.middlewares: patiobar-https
-      traefik.http.middlewares.patiobar-https.redirectregex.regex: ^https?://[^/]+/(.*)
-      traefik.http.middlewares.patiobar-https.redirectregex.replacement: https://${RADIO_HOST}/$${1}
+      # Answers on any host name: http://radio/, http://192.168.0.2/
+      traefik.http.routers.patiobar.rule: PathPrefix(`/`)
+      traefik.http.routers.patiobar.entrypoints: web
 
 volumes:
   data:
-  letsencrypt:

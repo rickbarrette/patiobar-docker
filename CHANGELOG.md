@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **HTTPS is optional**: `docker-compose.yml` is plain HTTP again and needs only the Pandora variables. HTTPS moved
+  to `docker-compose.https.yml`: point the Portainer stack's compose path at it to keep HTTPS.
+
 ## 2026.11.7
 
 - **HTTPS**: the remote is served at a real name on your domain (`RADIO_HOST`) with a Let's Encrypt certificate

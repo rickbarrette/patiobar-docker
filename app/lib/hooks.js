@@ -86,7 +86,8 @@ function hooksRouter(deps) {
         Promise.resolve().then(fn).catch((err) => log.warn('Hook ' + name + ': ' + err.message));
     };
 
-    router.use(express.text({type: '*/*', limit: '10kb'}));
+    // Any body, typed or not: Home Assistant's RESTful switch sends ON / OFF with no Content-Type
+    router.use(express.text({type: () => true, limit: '10kb'}));
     router.use((req, res, next) => {
         if (deps.token && !sameSecret(tokenFrom(req) || '', deps.token)) {
             return res.status(401).json({error: 'Bad or missing token'});

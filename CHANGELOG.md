@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed**: the Home Assistant switch said "Failed to turn on/off". Its RESTful switch sends `ON`/`OFF` with no
+  content type, and `/hook` ignored untyped bodies. They're read as text now. The package in
+  `homeassistant/patiobar.yaml` also sends `Content-Type: text/plain`, so it works with older radios too.
+
 ## 2026.11.8
 
 - **Upload your own whistle** on the Schedule tab: WAV or MP3, up to 30 seconds (MP3s are converted with mpg123,

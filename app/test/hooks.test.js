@@ -57,8 +57,12 @@ test('RESTful-switch style ON/OFF', async () => {
         await req('/hook/music', post('TOGGLE', 'application/x-www-form-urlencoded')); // curl -d
         r = await req('/hook/music', post('maybe'));
         assert.strictEqual(r.status, 400);
+        // Home Assistant's RESTful switch sends its body with no Content-Type at all
+        r = await req('/hook/music', {method: 'POST', body: new TextEncoder().encode('OFF')});
+        assert.strictEqual(r.status, 200);
+        assert.strictEqual((await r.json()).music, 'OFF');
     });
-    assert.deepStrictEqual(calls, ['on', 'off', 'on']);
+    assert.deepStrictEqual(calls, ['on', 'off', 'on', 'off']);
 });
 
 test('paused counts as off, and toggle starts it again', async () => {

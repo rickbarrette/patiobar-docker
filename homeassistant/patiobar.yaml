@@ -8,7 +8,8 @@
 #
 #   patiobar_auth: "Bearer the-token-here"
 #
-# No token set on the radio? Delete the two "headers:" lines from each item below.
+# No token set on the radio? Delete the "Authorization:" line (and a "headers:" line left with nothing under it)
+# from each item below.
 # Replace 192.168.1.50 below with the radio's address (or its host name).
 
 # switch.shop_radio: on = playing, off = stopped or paused. Use it in automations, dashboards and voice.
@@ -19,6 +20,8 @@ switch:
     resource: http://192.168.1.50/hook/music
     headers:
       Authorization: !secret patiobar_auth
+      # Radios up to 2026.11.8 ignore ON / OFF without this, and the switch says "Failed to turn on"
+      Content-Type: text/plain
     # The radio takes ON / OFF and answers GET with ON / OFF, the switch's defaults: nothing else to set.
     scan_interval: 30
 
@@ -41,6 +44,7 @@ rest_command:
     method: post
     headers:
       Authorization: !secret patiobar_auth
+    content_type: text/plain
     payload: "{{ station }}"
   # action: rest_command.shop_radio_volume  data: {volume: 60}
   shop_radio_volume:
@@ -48,6 +52,7 @@ rest_command:
     method: post
     headers:
       Authorization: !secret patiobar_auth
+    content_type: text/plain
     payload: "{{ volume }}"
   shop_radio_next:
     url: http://192.168.1.50/hook/next

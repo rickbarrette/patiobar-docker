@@ -136,6 +136,12 @@ h2.section { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em;
 .spin { display: inline-block; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .row-item .meta.wrap { white-space: normal; }
+/* A select sizes to its longest option: keep long station names from crushing the label */
+.row-item > .form-select { flex: 0 1 auto; max-width: 55%; text-overflow: ellipsis; }
+/* Label on top, control full width underneath (lists of station names) */
+.row-item.stack { flex-wrap: wrap; }
+.row-item.stack > .grow { flex-basis: 100%; }
+.row-item.stack > .form-select { width: 100% !important; max-width: none; }
 .skipped { color: #c9a35a; }
 
 /* Admin screen */

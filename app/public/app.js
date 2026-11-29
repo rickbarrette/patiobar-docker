@@ -734,7 +734,7 @@ function radioSettings(settings) {
     return `<div class="list">
         <label class="row-item"><div class="grow">Start the music when the Pi starts</div>
             <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-setting="player.autostart" ${settings.player.autostart ? 'checked' : ''}></div></label>
-        <div class="row-item"><div class="grow">Start-up station<div class="meta wrap">When the Pi starts and when the schedule turns the music on</div></div>
+        <div class="row-item stack"><div class="grow">Start-up station<div class="meta wrap">When the Pi starts and when the schedule turns the music on</div></div>
             ${select('player.startupStationId', settings.player.startupStationId || '',
                 [['', 'Last played']].concat(state.stations.map((s) => [s.id, s.name])))}</div>
         <div class="row-item"><div class="grow">Start-up volume<div class="meta wrap">${settings.player.startupVolume === null ? 'Goes back to the last volume set when the Pi starts' : 'Set when the Pi starts and when the schedule turns the music on'}</div></div>

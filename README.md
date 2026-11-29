@@ -19,6 +19,15 @@ whistle that marks the work day and spoken announcements over the speakers.
 Web remote: `http://<pi-address>/` (or the Pi's host name), or over [HTTPS](#https) when that's set up. Below,
 `<pi-address>` is the Pi's fixed address on your network.
 
+<p>
+  <img src="docs/screenshots/01-playing.png" width="200" alt="Playing">
+  <img src="docs/screenshots/03-stations.png" width="200" alt="Stations">
+  <img src="docs/screenshots/06-schedule.png" width="200" alt="Schedule">
+  <img src="docs/screenshots/08-admin.png" width="200" alt="Admin settings">
+</p>
+
+More in [docs/screenshots](docs/screenshots/): this song, station options, history and announcements.
+
 ## Rebuilding the Pi
 
 ### 1. Flash and boot
@@ -90,7 +99,7 @@ The stack's environment variables (Portainer, or `.env`) hold only what the app 
 |---|---|---|
 | `PANDORA_USER` | | Pandora account email (required) |
 | `PANDORA_PASSWORD` | | Pandora password (required) |
-| `PANDORA_STATION` | first station | Station for the very first start: the number at the end of its pandora.com URL. After that the radio remembers the last station played. |
+| `PANDORA_STATION` | first station | Station for the very first start: the number at the end of its pandora.com URL. After that the radio remembers the last station played, or plays the **Start-up station** picked on the Admin screen. |
 | `TZ` | `America/New_York` | Time zone for the schedule (handles daylight saving) |
 | `ADMIN_PASSWORD` | none | Locks settings, announcements, stations and thumbs behind a password ([Admin password](#admin-password)). Blank = nothing locked. |
 | `WEBHOOK_TOKEN` | none | Secret that [Home Assistant](#home-assistant) must send to `/hook`. Blank = no check. |
@@ -101,8 +110,9 @@ if it isn't card 0), `MIXER_CONTROL` (default `Digital`, the Amp2's volume contr
 `PANDORA_AUDIO_QUALITY` (`high`, `medium` or `low`: only the starting value, after that it's set in the app).
 
 Everything else is in the app: the **Schedule** tab (times, days, holidays, the whistle's sound and volume), the **Admin**
-screen (⚙ in the top bar: auto-start, turning off after being left paused, blocking explicit songs, sound quality,
-evening out loud and quiet songs, an unreliable-internet mode, and station order) and the **Announce** tab (quick phrases, chime, volume). It's saved in the `data`
+screen (⚙ in the top bar: auto-start, start-up station and volume, turning off after being left paused, blocking
+explicit songs, sound quality, evening out loud and quiet songs, an unreliable-internet mode, station order, and a
+log file for debugging) and the **Announce** tab (quick phrases, chime, volume). It's saved in the `data`
 volume with the play history and pianobar's state, so it survives redeploys and image updates.
 
 ## Using it
@@ -122,6 +132,9 @@ volume with the play history and pianobar's state, so it survives redeploys and 
 - **History**: every song played, by day, with its thumbs and a link to Pandora. Songs that finished since the
   radio last started (the last 20) have a 👍 button to thumb them up or down or mark them tired. Songs someone
   skipped are marked *Skipped*, so you can see what the shop doesn't like.
+- **Start-up station and volume** (Admin screen): what plays, and how loud, when the Pi starts and when the
+  schedule turns the music on. **Last played** and **Last used** (the defaults) pick up where it left off; the
+  radio remembers the last volume set from the remote or Home Assistant, since a reboot resets the sound card.
 - **Block explicit songs** (Admin screen) is Pandora's own filter: it applies to every device using this
   Pandora account, and kicks in from the next batch of songs Pandora sends (within a few songs).
 - **Schedule**: what runs when; changes take effect when you press *Save*.
@@ -138,7 +151,12 @@ volume with the play history and pianobar's state, so it survives redeploys and 
   **Test connection** button (timing the name lookup, the connection and a real Pandora request), Pi
   temperature, power, load, memory and SD card space, every version, the last 50 log lines, and the changelog.
 - **Logs**: Portainer's container logs, or `docker logs -f patiobar`: one line per scheduled action, station change
-  and error.
+  and error. Those are lost when the container is recreated, so for a problem that's hard to catch (the radio
+  stopping, the Pi freezing) turn on **Keep a log file** on the Admin screen. It writes the log to
+  `/data/logs/patiobar.log` with a line every 5 minutes giving free memory, swap, load, temperature and power, and
+  saves warnings, errors and those lines to the SD card right away, so they survive a hung Pi and a power cycle. It
+  rolls over at 1 MB and keeps 3 old files (about 4 MB in all); download or clear it from the Admin screen's
+  Recent log section.
 - **Traefik dashboard**: `http://<pi-address>:8080/`. It has no login, so never forward port 8080 from the
   internet.
 

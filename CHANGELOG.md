@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.11.10
 
 - **Start-up station** (Admin → Settings): the station to play when the Pi starts and when the schedule turns the
   music on. **Last played** keeps the old behaviour.

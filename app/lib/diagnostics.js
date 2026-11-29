@@ -218,4 +218,4 @@ async function netTest({endpoint, apiCall}) {
     return {at: new Date().toISOString(), steps};
 }
 
-module.exports = {LogBuffer, CallStats, versions, health, netTest, decodeThrottled, parseAplay};
+module.exports = {LogBuffer, CallStats, versions, health, netTest, throttled, decodeThrottled, parseAplay};

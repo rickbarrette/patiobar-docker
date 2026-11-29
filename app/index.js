@@ -18,16 +18,19 @@ const {holidaysFor} = require('./lib/holidays');
 const diag = require('./lib/diagnostics');
 const {hooksRouter} = require('./lib/hooks');
 const {Admin} = require('./lib/admin');
+const {FileLog} = require('./lib/filelog');
 
 const env = process.env;
 const stamp = () => new Date().toLocaleString('sv-SE').replace(' ', 'T');
 // Everything logged is also kept (last 200 lines) for the Admin screen
+// and, when turned on in Admin, written to a log file in the data volume
 const logBuffer = new diag.LogBuffer();
-const log = logBuffer.wrap({
+const fileLog = new FileLog({dir: path.join(env.DATA_DIR || '/data', 'logs'), getThrottled: () => diag.throttled()});
+const log = logBuffer.wrap(fileLog.wrap({
     info: (...a) => console.log(stamp(), ...a),
     warn: (...a) => console.warn(stamp(), 'WARN', ...a),
     error: (...a) => console.error(stamp(), 'ERROR', ...a)
-});
+}));
 const callStats = new diag.CallStats();
 const stats = {songs: 0, skips: 0, starts: 0, crashes: 0};
 let versionInfo = null;
@@ -58,6 +61,7 @@ if (!config.user || !config.password) {
 }
 
 const store = new Store(config.dataDir);
+if (store.settings.debug.logFile) fileLog.enable();
 const admin = new Admin({password: config.adminPassword, token: config.webhookToken, dataDir: config.dataDir, log});
 const pandora = new Pandora({
     username: config.user,
@@ -87,6 +91,27 @@ let pandoraError = null;
 let volume = null;
 let pausedSince = null;
 let pendingCreate = null;   // station ids before a "create from this song", to find the new one
+
+// Remember the volume for the next start; written a few seconds after the slider stops moving
+let volumeSaveTimer = null;
+function rememberVolume(v) {
+    clearTimeout(volumeSaveTimer);
+    volumeSaveTimer = setTimeout(() => store.updatePlayer({lastVolume: v}), 3000);
+}
+
+// At power-up and when the schedule turns the music on: the volume chosen in Admin, else where it was left
+async function applyStartupVolume({atBoot}) {
+    const p = store.settings.player;
+    const target = p.startupVolume !== null ? p.startupVolume : atBoot ? p.lastVolume : null;
+    if (target === null || target === volume) return;
+    try {
+        volume = await audio.setVolume(target);
+        log.info('Volume set to ' + volume + '% (' + (p.startupVolume !== null ? 'start-up volume' : 'last used') + ')');
+        broadcast();
+    } catch (err) {
+        log.warn('Could not set the start-up volume: ' + err.message);
+    }
+}
 
 function currentStation() {
     const name = pianobar.state.station;
@@ -311,8 +336,10 @@ function announce(text, {chime, volume: vol} = {}) {
 }
 
 async function musicOn() {
-    if (!pianobar.state.running) startPlayer();
-    else if (pianobar.state.paused) pianobar.resume();
+    if (!pianobar.state.running) {
+        await applyStartupVolume({atBoot: false});
+        startPlayer(store.settings.player.startupStationId);
+    } else if (pianobar.state.paused) pianobar.resume();
 }
 
 const scheduler = new Scheduler({
@@ -371,9 +398,25 @@ api.get('/admin/status', locked, async (req, res) => {
         player: Object.assign({}, stats, {running: pianobar.state.running, startedAt: pianobar.state.running ? pianobar.startedAt : null, error: pianobar.state.error}),
         security: {adminPassword: admin.required, webhookToken: !!config.webhookToken},
         logs: logBuffer.lines.slice(-80),
+        logFile: {enabled: fileLog.enabled, bytes: fileLog.totalBytes(), error: fileLog.error},
         logCounts: logBuffer.counts,
         now: new Date().toISOString()
     });
+});
+
+// The log file (and the older ones it rolled over to), oldest first
+api.get('/admin/logfile', locked, (req, res) => {
+    const files = fileLog.files();
+    if (!files.length) throw httpError(404, 'No log file yet. Turn on "Keep a log file" first.');
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="patiobar-' + new Date().toISOString().slice(0, 10) + '.log"');
+    res.send(files.map((f) => fs.readFileSync(f, 'utf8')).join(''));
+});
+
+api.delete('/admin/logfile', locked, (req, res) => {
+    fileLog.clear();
+    log.info('Log file cleared');
+    res.json({ok: true});
 });
 
 api.post('/admin/nettest', locked, async (req, res) => {
@@ -435,6 +478,7 @@ api.put('/volume', async (req, res) => {
     const v = Number(req.body.volume);
     if (!Number.isFinite(v)) throw httpError(400, 'volume must be a number');
     volume = await audio.setVolume(v);
+    rememberVolume(volume);
     broadcast();
     res.json({volume});
 });
@@ -525,6 +569,7 @@ api.delete('/stations/:id', locked, async (req, res) => {
     const s = stationById(req.params.id);
     await pandora.deleteStation(s.token);
     if (store.settings.player.lastStationId === s.id) store.updatePlayer({lastStationId: null});
+    if (store.settings.player.startupStationId === s.id) store.updatePlayer({startupStationId: null});
     await afterStationChange();
     res.json({ok: true});
 });
@@ -604,8 +649,14 @@ api.get('/settings', (req, res) => {
 api.put('/settings', locked, async (req, res) => {
     const before = JSON.stringify(playerConfig());
     const sortBefore = store.settings.player.stationSort;
+    // These change as the radio plays: the copy the remote sends back may be stale
+    const body = Object.assign({}, req.body);
+    body.player = Object.assign({}, body.player, {
+        lastStationId: store.settings.player.lastStationId,
+        lastVolume: store.settings.player.lastVolume
+    });
     try {
-        store.saveSettings(req.body);
+        store.saveSettings(body);
     } catch (err) {
         throw httpError(400, err.message);
     }
@@ -615,6 +666,15 @@ api.put('/settings', locked, async (req, res) => {
         await restartPlayer(current && current.id);
     }
     if (store.settings.player.stationSort !== sortBefore) broadcast();
+    if (store.settings.debug.logFile !== fileLog.enabled) {
+        if (store.settings.debug.logFile) {
+            fileLog.enable();
+            log.info('Log file turned on');
+        } else {
+            log.info('Log file turned off');
+            fileLog.disable();
+        }
+    }
     res.json({settings: store.settings, upcoming: upcoming(store.settings, new Date(), 8)});
 });
 
@@ -670,6 +730,7 @@ app.use('/hook', hooksRouter({
     next: () => pianobar.next(),
     setVolume: async (v) => {
         volume = await audio.setVolume(v);
+        rememberVolume(volume);
         broadcast();
         return volume;
     },
@@ -713,12 +774,23 @@ async function main() {
     } catch (err) {
         log.warn('Sound card: ' + err.message);
     }
+    if (volume !== null) await applyStartupVolume({atBoot: true});
     server.listen(config.port, () => log.info('Patiobar ' + config.version + ' on port ' + config.port +
         (fake ? ' (fake Pandora)' : '') + (config.webhookToken ? ', webhook token set' : '') + (admin.required ? ', admin password set' : '') + ', time zone ' + Intl.DateTimeFormat().resolvedOptions().timeZone));
     await refreshStations();
-    if (store.settings.player.autostart) tryStart();
+    if (store.settings.player.autostart) tryStart(store.settings.player.startupStationId);
     scheduler.start();
 }
+
+// Crashes go to the log (and the log file) before the process ends; Docker restarts it
+process.on('uncaughtException', (err) => {
+    log.error('Crashed: ' + (err.stack || err.message));
+    process.exit(1);
+});
+process.on('unhandledRejection', (err) => {
+    log.error('Crashed (unhandled promise rejection): ' + ((err && err.stack) || err));
+    process.exit(1);
+});
 
 async function shutdown() {
     log.info('Shutting down');

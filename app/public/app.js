@@ -719,6 +719,11 @@ function viewAdmin() {
 
     <h2 class="section d-flex align-items-center">Recent log
         <label class="ms-auto d-flex align-items-center gap-1" style="text-transform:none;letter-spacing:0"><input type="checkbox" class="form-check-input m-0" data-act="log-filter" ${problemsOnly ? 'checked' : ''}> Problems only</label></h2>
+    ${a.logFile && (a.logFile.enabled || a.logFile.bytes) ? `<div class="d-flex gap-2 mb-2 align-items-center flex-wrap">
+        <a class="btn btn-sm btn-outline-light" href="/api/admin/logfile" download><i class="bi bi-download"></i> Download log file (${fmtBytes(a.logFile.bytes)})</a>
+        <button class="btn btn-sm btn-outline-danger" data-act="logfile-clear"><i class="bi bi-trash"></i> Clear</button>
+        ${a.logFile.enabled ? '' : '<span class="meta">Log file is off</span>'}</div>` : ''}
+    ${a.logFile && a.logFile.error ? `<div class="banner err mb-2"><i class="bi bi-exclamation-triangle-fill"></i><div>Log file: ${esc(a.logFile.error)}</div></div>` : ''}
     <div class="list log">${logs.map((l) => `<div class="log-line ${l.level}"><span class="log-time">${timeOf(new Date(l.at))}</span> ${esc(l.msg)}</div>`).join('') || '<div class="empty">Nothing logged</div>'}</div>
 
     <h2 class="section">Changelog</h2>
@@ -729,6 +734,12 @@ function radioSettings(settings) {
     return `<div class="list">
         <label class="row-item"><div class="grow">Start the music when the Pi starts</div>
             <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-setting="player.autostart" ${settings.player.autostart ? 'checked' : ''}></div></label>
+        <div class="row-item"><div class="grow">Start-up station<div class="meta wrap">When the Pi starts and when the schedule turns the music on</div></div>
+            ${select('player.startupStationId', settings.player.startupStationId || '',
+                [['', 'Last played']].concat(state.stations.map((s) => [s.id, s.name])))}</div>
+        <div class="row-item"><div class="grow">Start-up volume<div class="meta wrap">${settings.player.startupVolume === null ? 'Goes back to the last volume set when the Pi starts' : 'Set when the Pi starts and when the schedule turns the music on'}</div></div>
+            ${select('player.startupVolume', settings.player.startupVolume === null ? '' : String(settings.player.startupVolume),
+                [['', 'Last used']].concat(Array.from({length: 20}, (_, i) => [String((i + 1) * 5), (i + 1) * 5 + '%'])))}</div>
         <div class="row-item"><div class="grow">Turn off after paused for (minutes, 0 = never)</div>
             <input type="number" min="0" max="1440" class="form-control form-control-sm" style="width:5.5em" value="${settings.player.autoStopPausedMinutes}" data-setting="player.autoStopPausedMinutes"></div>
         <label class="row-item"><div class="grow">Block explicit songs<div class="meta wrap">Pandora's filter, for every device on this account. Saves right away.</div></div>
@@ -742,6 +753,8 @@ function radioSettings(settings) {
             ${select('player.network', settings.player.network, [['normal', 'Normal'], ['unreliable', 'Unreliable']])}</div>
         <div class="row-item"><div class="grow">Station order</div>
             ${select('player.stationSort', settings.player.stationSort, [['pandora', 'Pandora\'s'], ['name', 'A to Z']])}</div>
+        <label class="row-item"><div class="grow">Keep a log file<div class="meta wrap">For debugging: saves the log in the data volume, with memory, load and power every 5 minutes, so it survives a restart or a hung Pi. Up to about 4 MB.</div></div>
+            <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" data-setting="debug.logFile" ${settings.debug.logFile ? 'checked' : ''}></div></label>
     </div>
     <p class="small mt-2" style="color:#5d7589">Saving a new sound quality, evening-out or connection setting restarts the music for a few seconds.</p>`;
 }
@@ -849,6 +862,10 @@ const handlers = {
         if (r) local.nettest = r;
         loadAdmin();
         render();
+    },
+    'logfile-clear': async (b) => {
+        if (!confirm('Delete the saved log file?')) return;
+        if (await act(b, () => api('DELETE', '/admin/logfile'), 'Cleared')) loadAdmin();
     },
     'log-filter': (b) => {
         local.adminProblems = b.checked;
@@ -984,7 +1001,9 @@ const handlers = {
     }),
     'sched-delete': (b, arg) => editSettings((s) => s.schedule.splice(+arg, 1)),
     'sched-add': () => editSettings((s) => s.schedule.push({id: 'e' + Date.now(), enabled: true, time: '12:00', days: [1, 2, 3, 4, 5], action: 'whistle', text: '', skipHolidays: true})),
-    'schedule-save': (b) => saveSettings(b),
+    'schedule-save': async (b) => {
+        if (await saveSettings(b) && view === 'admin') loadAdmin();
+    },
     'schedule-revert': () => {
         local.schedule = null;
         render();

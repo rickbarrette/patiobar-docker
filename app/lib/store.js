@@ -23,11 +23,15 @@ function defaultSettings() {
         announce: {volume: 80, chime: true, presets: ['Customer at the front desk', 'Phone call, line one']},
         player: {
             autostart: true, autoStopPausedMinutes: 30, lastStationId: null,
+            startupStationId: null,     // null: the station that played last
+            startupVolume: null,        // null: the volume it was left at; else 0-100
+            lastVolume: null,           // the volume last set from the remote or Home Assistant
             audioQuality: process.env.PANDORA_AUDIO_QUALITY || 'high',
             volumeLevelling: true,      // pianobar gain_mul 1 (Pandora's per-song gain) or 0
             stationSort: 'pandora',     // or 'name'
             network: 'normal'           // or 'unreliable': bigger buffer, more retries
-        }
+        },
+        debug: {logFile: false}         // keep a log file in the data volume (lib/filelog.js)
     };
 }
 
@@ -84,11 +88,16 @@ function validateSettings(input, defaults = defaultSettings()) {
     out.player.autostart = p.autostart !== false;
     out.player.autoStopPausedMinutes = Number.isFinite(+p.autoStopPausedMinutes) ? Math.max(0, Math.round(+p.autoStopPausedMinutes)) : 30;
     out.player.lastStationId = p.lastStationId ? String(p.lastStationId) : null;
+    out.player.startupStationId = p.startupStationId ? String(p.startupStationId) : null;
+    const pctOrNull = (v) => (v === null || v === undefined || v === '' || v === 'last' || !Number.isFinite(+v) ? null : clampPct(v, null));
+    out.player.startupVolume = pctOrNull(p.startupVolume);
+    out.player.lastVolume = pctOrNull(p.lastVolume);
     const pick = (v, allowed, d) => (allowed.includes(v) ? v : d);
     out.player.audioQuality = pick(p.audioQuality, ['low', 'medium', 'high'], defaults.player.audioQuality);
     out.player.volumeLevelling = p.volumeLevelling !== false;
     out.player.stationSort = pick(p.stationSort, ['pandora', 'name'], 'pandora');
     out.player.network = pick(p.network, ['normal', 'unreliable'], 'normal');
+    out.debug.logFile = (s.debug || {}).logFile === true;
     return out;
 }
 

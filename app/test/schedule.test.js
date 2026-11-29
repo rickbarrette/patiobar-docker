@@ -86,3 +86,24 @@ test('radio settings: defaults, allowed values and fallbacks', () => {
     const old = validateSettings({...d, player: {autostart: true, autoStopPausedMinutes: 30, lastStationId: null}});
     assert.strictEqual(old.player.volumeLevelling, true);
 });
+
+test('start-up station, start-up volume and log file settings', () => {
+    const d = defaultSettings();
+    assert.strictEqual(d.player.startupStationId, null);
+    assert.strictEqual(d.player.startupVolume, null);
+    assert.strictEqual(d.debug.logFile, false);
+    // What the remote's selects send: strings, '' meaning "last"
+    const ok = validateSettings({...d, player: {...d.player, startupStationId: '123', startupVolume: '45', lastVolume: 60}, debug: {logFile: true}});
+    assert.strictEqual(ok.player.startupStationId, '123');
+    assert.strictEqual(ok.player.startupVolume, 45);
+    assert.strictEqual(ok.player.lastVolume, 60);
+    assert.strictEqual(ok.debug.logFile, true);
+    const last = validateSettings({...d, player: {...d.player, startupStationId: '', startupVolume: ''}});
+    assert.strictEqual(last.player.startupStationId, null);
+    assert.strictEqual(last.player.startupVolume, null);
+    assert.strictEqual(validateSettings({...d, player: {...d.player, startupVolume: 250}}).player.startupVolume, 100);
+    assert.strictEqual(validateSettings({...d, player: {...d.player, startupVolume: 'loud'}}).player.startupVolume, null);
+    // Settings saved by an older version have no debug section
+    const {debug, ...older} = d;
+    assert.strictEqual(validateSettings(older).debug.logFile, false);
+});

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Start-up station** (Admin → Settings): the station to play when the Pi starts and when the schedule turns the
+  music on. **Last played** keeps the old behaviour.
+- **Start-up volume**: a fixed level applied at the same times, or **Last used**. The remote now remembers the last
+  volume set (from the remote or Home Assistant) and restores it when the Pi starts, since a reboot resets the card.
+- **Keep a log file** (Admin → Settings, off by default): everything logged goes to `/data/logs/patiobar.log`, plus
+  a pulse line every 5 minutes with free memory, swap, load, temperature and power flags. Warnings, errors and
+  pulses are flushed to the SD card right away, so they survive a hung Pi and a power cycle. It rolls over at 1 MB and
+  keeps 3 old files. Download or clear it from the Recent log section. Crashes are now logged with their stack.
+
 ## 2026.11.9
 
 - **Fixed**: the Home Assistant switch said "Failed to turn on/off". Its RESTful switch sends `ON`/`OFF` with no
